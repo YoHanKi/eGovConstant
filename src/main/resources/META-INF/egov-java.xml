@@ -11,18 +11,5 @@
                 language="JAVA"
                 implementationClass="com.github.yohanki.egovconstant.completion.EgovCompletionContributor"/>
 
-        <!--
-          The intention is registered per language now. It previously had no <language>, so it appeared in
-          the Alt+Enter menu of every file type - JSON, YAML, Markdown, properties - because its
-          availability check only asked whether the word under the caret was at least two characters long.
-          <category> and <descriptionDirectoryName> were also missing, leaving it unclassified and
-          undocumented in Settings | Editor | Intentions.
-        -->
-        <intentionAction>
-            <language>JAVA</language>
-            <className>com.github.yohanki.egovconstant.intention.EgovRenameIntention</className>
-            <category>eGovConstant</category>
-            <descriptionDirectoryName>EgovRename</descriptionDirectoryName>
-        </intentionAction>
     </extensions>
 </idea-plugin>

@@ -164,15 +164,84 @@ Imported dictionaries are stored per IDE, not per project, so importing once is 
 | Default spelling | Which of the four spellings insert actions use |
 | Ranking | Whether suggestions sort above the IDE's own |
 
-## Use from an AI agent / AI 에이전트에서 사용
+## Use from an AI agent (MCP) / AI 에이전트에서 사용
 
-An MCP server in [`tools/mcp/`](tools/mcp/) exposes the dictionary to coding agents, so they look names up
-instead of inventing them. `.mcp.json` in this repository registers it. See
-[tools/mcp/README.md](tools/mcp/README.md) for setup, the underlying HTTP endpoints, and troubleshooting.
+Ask an AI agent to name a Korean domain concept and it will invent an identifier. The plugin ships an
+**MCP server** so the agent can consult the same standard dictionary the IDE uses instead.
 
-[`tools/mcp/`](tools/mcp/) 의 MCP 서버가 사전을 AI 코딩 에이전트에 노출합니다. 이 저장소의 `.mcp.json`
-에 이미 등록돼 있습니다. 설정 방법과 HTTP 엔드포인트, 문제 해결은
-[tools/mcp/README.md](tools/mcp/README.md) 를 참고하세요.
+AI 에이전트에게 변수명을 맡기면 표준 사전을 무시하고 식별자를 지어냅니다. 플러그인이 사용하는 것과
+동일한 사전을 에이전트가 직접 조회할 수 있도록 **MCP 서버**를 함께 제공합니다.
+
+### How it works / 동작 방식
+
+```
+agent ──stdio JSON-RPC──▶ tools/mcp/egovconstant-mcp.mjs ──HTTP──▶ running IDE ──▶ plugin's index
+```
+
+The server is a thin proxy, not a second implementation — ranking, Hangul initial-consonant search and
+any dictionary you imported all stay in the plugin, so an agent sees exactly what the tool window shows.
+**The IDE must be running.**
+
+랭킹·초성 검색·가져온 사전이 모두 플러그인 쪽에 있으므로 재구현이 아닌 프록시입니다. 따라서 도구 창과
+동일한 결과를 보며, 직접 추가한 항목도 조회됩니다. **대신 IDE가 실행 중이어야 합니다.**
+
+### Setup / 설정
+
+Requires Node.js 18+. This repository's `.mcp.json` already registers it; for another project:
+
+Node.js 18 이상이 필요합니다. 이 저장소에는 `.mcp.json` 으로 이미 등록돼 있고, 다른 프로젝트에서는:
+
+```json
+{
+  "mcpServers": {
+    "egovconstant": {
+      "command": "node",
+      "args": ["/absolute/path/to/tools/mcp/egovconstant-mcp.mjs"],
+      "env": { "EGOVCONSTANT_PORT": "63342" }
+    }
+  }
+}
+```
+
+The IDE's built-in server defaults to port **63342**; check
+<kbd>Settings</kbd> → <kbd>Advanced Settings</kbd> → <kbd>Built-in server</kbd> if a second IDE took the
+next one.
+
+IDE 내장 서버 기본 포트는 **63342** 입니다. IDE를 여러 개 띄웠다면 설정에서 실제 포트를 확인하세요.
+
+### Tools / 제공 도구
+
+| Tool | Purpose |
+|---|---|
+| `egov_search` | Korean term, English abbreviation, or initial consonants → official abbreviation + all four spellings |
+| `egov_convert` | A known abbreviation → all four spellings |
+| `egov_status` | Entry count, for checking the connection |
+
+```
+egov_search { "query": "사용자아이디" }
+→ { "enAbbr": "USER_ID", "camel": "userId", "pascal": "UserId",
+    "snake": "user_id", "constant": "USER_ID", "domain": "아이디", ... }
+```
+
+### Without MCP / MCP 없이 쓰기
+
+The endpoints are plain read-only HTTP, so scripts, code generators and CI checks can call them directly:
+
+엔드포인트는 읽기 전용 HTTP 이므로 스크립트·코드 생성기·CI 에서 바로 호출할 수 있습니다:
+
+```bash
+curl 'http://127.0.0.1:63342/api/egovconstant/search?q=사용자&type=TERM&limit=5'
+curl 'http://127.0.0.1:63342/api/egovconstant/convert?abbr=USER_ID_YN'
+curl 'http://127.0.0.1:63342/api/egovconstant/status'
+```
+
+Requests without an `Origin` header are served directly; browser requests go through the platform's usual
+confirmation. Nothing here can modify the dictionary or touch your project.
+
+`Origin` 헤더가 없는 요청은 바로 처리하고, 브라우저 요청은 플랫폼 확인 절차를 따릅니다. 이 경로로는
+사전을 수정하거나 프로젝트를 건드릴 수 없습니다.
+
+Full details and troubleshooting: [tools/mcp/README.md](tools/mcp/README.md).
 
 ## Releases / 릴리스
 

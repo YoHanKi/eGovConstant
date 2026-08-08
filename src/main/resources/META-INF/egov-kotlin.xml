@@ -14,12 +14,5 @@
         <completion.contributor
                 language="kotlin"
                 implementationClass="com.github.yohanki.egovconstant.completion.EgovCompletionContributor"/>
-
-        <intentionAction>
-            <language>kotlin</language>
-            <className>com.github.yohanki.egovconstant.intention.EgovRenameIntention</className>
-            <category>eGovConstant</category>
-            <descriptionDirectoryName>EgovRename</descriptionDirectoryName>
-        </intentionAction>
     </extensions>
 </idea-plugin>

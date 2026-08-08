@@ -44,6 +44,10 @@ class EgovRenameIntention : PsiElementBaseIntentionAction() {
 
     override fun isAvailable(project: Project, editor: Editor?, element: PsiElement): Boolean {
         if (editor == null) return false
+        // Scopes the action to languages the plugin actually supports. The registration deliberately
+        // carries no <language>, because registering this one class per language made the platform
+        // report it as a duplicate intention.
+        if (EgovLanguageSupport.forElement(element) == null) return false
         val declaration = declarationAt(element) ?: return false
         val name = declaration.name.nullize(nullizeSpaces = true) ?: return false
         return name.length >= MIN_NAME_LENGTH

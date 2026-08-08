@@ -49,6 +49,26 @@
                 bundle="messages.EgovBundle"
                 key="settings.title"/>
 
+        <!--
+          Registered once, for every language, rather than once per language descriptor.
+
+          Registering the same class under both <language>JAVA</language> and <language>kotlin</language>
+          made the platform report "2 intention duplicates found" as a SEVERE error, which surfaces to the
+          user as an IDE error notification. Scoping is done in the action's availability check instead:
+          it requires an EgovLanguageSupport for the element's language, which is the same extension point
+          that decides where the plugin has support at all - one source of truth, and it covers SQL and
+          JavaScript without further registrations.
+
+          The pre-2.0 registration also omitted <language>, but had no such check, so the action appeared
+          in the Alt+Enter menu of every file type - JSON, YAML, Markdown - as long as the word under the
+          caret was at least two characters long.
+        -->
+        <intentionAction>
+            <className>com.github.yohanki.egovconstant.intention.EgovRenameIntention</className>
+            <category>eGovConstant</category>
+            <descriptionDirectoryName>EgovRename</descriptionDirectoryName>
+        </intentionAction>
+
         <!-- Carries a 1.x project-level dictionary over to application-level storage, once per project. -->
         <postStartupActivity
                 implementation="com.github.yohanki.egovconstant.data.EgovLegacyMigrationActivity"/>
