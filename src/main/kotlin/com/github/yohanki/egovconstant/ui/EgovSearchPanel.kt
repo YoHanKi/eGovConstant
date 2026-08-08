@@ -1,321 +1,403 @@
 package com.github.yohanki.egovconstant.ui
 
+import com.github.yohanki.egovconstant.EgovBundle
+import com.github.yohanki.egovconstant.data.EgovSettings
 import com.github.yohanki.egovconstant.data.EntryType
+import com.github.yohanki.egovconstant.data.StdEntry
 import com.github.yohanki.egovconstant.index.DictionaryIndex
-import com.github.yohanki.egovconstant.naming.NameGenerator
+import com.github.yohanki.egovconstant.naming.NameStyle
+import com.github.yohanki.egovconstant.naming.NameSuggestions
 import com.github.yohanki.egovconstant.service.DictionaryService
-import com.github.yohanki.egovconstant.service.DictionarySettingsListener
+import com.github.yohanki.egovconstant.service.EgovDictionaryListener
+import com.github.yohanki.egovconstant.service.IndexStatus
+import com.intellij.icons.AllIcons
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonShortcuts
+import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.ToggleAction
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.command.WriteCommandAction
-import com.intellij.openapi.components.service
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.project.DumbAware
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
-import com.intellij.ui.components.*
+import com.intellij.openapi.util.Disposer
+import com.intellij.ui.CollectionListModel
+import com.intellij.ui.DocumentAdapter
+import com.intellij.ui.DoubleClickListener
+import com.intellij.ui.OnePixelSplitter
+import com.intellij.ui.ScrollPaneFactory
+import com.intellij.ui.SearchTextField
+import com.intellij.ui.SideBorder
+import com.intellij.ui.SimpleTextAttributes
+import com.intellij.ui.components.JBLabel
+import com.intellij.ui.components.JBList
+import com.intellij.util.Alarm
+import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.JBUI
-import java.awt.*
+import com.intellij.util.ui.components.BorderLayoutPanel
 import java.awt.datatransfer.StringSelection
 import java.awt.event.KeyAdapter
 import java.awt.event.KeyEvent
-import javax.swing.*
+import java.awt.event.MouseEvent
+import java.util.concurrent.atomic.AtomicLong
+import javax.swing.ListSelectionModel
+import javax.swing.event.DocumentEvent
 
-class EgovSearchPanel(private val project: Project) : JPanel(BorderLayout()) {
-    private val service = project.service<DictionaryService>()
+/**
+ * Dictionary search.
+ *
+ * Rewritten rather than adjusted; the previous panel had defects in every layer:
+ *
+ *  - `keyReleased` ran a full unlimited search on every key event, including modifier and arrow keys,
+ *    with no debounce, no cancellation and no ordering guarantee -- so a slow earlier query could land
+ *    after a newer one and overwrite it.
+ *  - `service.ensureLoaded()` and `getIndex()` were called on the EDT, immediately before the pooled
+ *    thread that did the search, so the expensive part ran on the UI thread anyway.
+ *  - `project.messageBus.connect()` was given no parent disposable, leaking the whole panel -- and its
+ *    result list -- for the lifetime of the project, with the stale listener still firing.
+ *  - Paging was manual over what is now up to 72 pages, in a list that already renders lazily; the page
+ *    field was 40x24 unscaled pixels, so a two-digit page number was clipped at 150% scaling.
+ *  - The detail pane was toggled with `isVisible` plus a full `revalidate()`, jumping the layout and
+ *    scrolling the row the user had just clicked out of view.
+ *  - Every navigation control had `isFocusable = false`, so the panel could not be operated from the
+ *    keyboard at all, and there was no Enter or double-click to insert.
+ */
+class EgovSearchPanel(private val project: Project) : BorderLayoutPanel(), com.intellij.openapi.Disposable {
 
-    private val searchField = JBTextField().apply {
-        emptyText.text = "검색어 입력..."
-    }
-    private val typeCombo = JComboBox(arrayOf("전체 (ALL)", EntryType.TERM.name, EntryType.WORD.name, EntryType.DOMAIN.name))
-    private val resultsModel = DefaultListModel<DictionaryIndex.Ranked>()
-    private val resultsList = JBList(resultsModel)
+    private val service = DictionaryService.getInstance()
+    private val settings = EgovSettings.getInstance()
 
-    private val detailPane = JEditorPane().apply {
-        isEditable = false
-        contentType = "text/html"
-        background = JBUI.CurrentTheme.ToolWindow.background()
-    }
-
-    private val closeDetailBtn = JButton("상세 닫기").apply {
-        isFocusable = false
-    }
-
-    private val prevBtn = JButton("<").apply { isFocusable = false; margin = JBUI.insets(1) }
-    private val nextBtn = JButton(">").apply { isFocusable = false; margin = JBUI.insets(1) }
-    
-    private val pageField = JTextField().apply {
-        preferredSize = Dimension(40, 24)
-        horizontalAlignment = JTextField.CENTER
-    }
-    private val totalPageLabel = JBLabel("/ 1")
-    
-    private var currentPage = 0
-    private var pageSize = 100
-    private var fullResults: List<DictionaryIndex.Ranked> = emptyList()
-
-    private val pageSizeCombo = JComboBox(arrayOf(50, 100, 200, 500)).apply {
-        selectedItem = 100
-        isFocusable = false
-        addActionListener {
-            pageSize = selectedItem as Int
-            currentPage = 0
-            updatePage()
-        }
+    private val searchField = SearchTextField(HISTORY_KEY).apply {
+        textEditor.emptyText.text = EgovBundle.message("search.placeholder")
     }
 
-    private val copyBtn = JButton("복사").apply { margin = JBUI.insets(1) }
-    private val insertBtn = JButton("삽입").apply { margin = JBUI.insets(1) }
-    private val statusLabel = JLabel("상태: ")
+    private val model = CollectionListModel<DictionaryIndex.Ranked>()
+    private val list = JBList(model)
 
-    private var detailScroll: JScrollPane
+    private val splitter = OnePixelSplitter(true, DETAIL_PROPORTION_KEY, 0.62f)
+    private val statusLabel = JBLabel()
+
+    private val alarm = Alarm(Alarm.ThreadToUse.SWING_THREAD, this)
+
+    /** Guards against a slow earlier search overwriting a newer one. */
+    private val generation = AtomicLong()
+
+    private var typeFilter: EntryType? = null
+    private var favoritesOnly = false
+    private var totalCount = 0
 
     init {
-        // Search & Results Panel
-        val top = JPanel(BorderLayout(5, 5)).apply {
-            border = JBUI.Borders.empty(5)
-        }
-        val searchBar = JPanel(BorderLayout(5, 5))
-        searchBar.add(searchField, BorderLayout.CENTER)
-        searchBar.add(typeCombo, BorderLayout.EAST)
-        top.add(searchBar, BorderLayout.NORTH)
+        list.selectionMode = ListSelectionModel.SINGLE_SELECTION
+        list.cellRenderer = EgovResultRenderer(
+            styleProvider = { settings.defaultStyle },
+            queryProvider = { searchField.text },
+            isFavorite = settings::isFavorite,
+        )
+        list.fixedCellHeight = EgovSpacing.ROW_HEIGHT
 
-        resultsList.apply {
-            selectionMode = ListSelectionModel.SINGLE_SELECTION
-            cellRenderer = object : DefaultListCellRenderer() {
-                override fun getListCellRendererComponent(list: JList<*>, value: Any?, index: Int, isSelected: Boolean, cellHasFocus: Boolean): java.awt.Component {
-                    val comp = super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus) as JLabel
-                    val r = value as? DictionaryIndex.Ranked
-                    if (r != null) {
-                        val e = r.entry
-                        val abbr = e.enAbbr ?: e.enName ?: e.koName
-                        val typeColor = when(e.type) {
-                            EntryType.TERM -> "#4a86e8"
-                            EntryType.WORD -> "#6aa84f"
-                            EntryType.DOMAIN -> "#e69138"
-                        }
-                        comp.text = "<html><body style='width: 100%;'>" +
-                                "<span style='color: $typeColor; font-weight: bold;'>[${e.type}]</span> " +
-                                "<b>${e.koName}</b> " +
-                                "<span style='color: gray;'>($abbr)</span>" +
-                                "</body></html>"
-                    }
-                    return comp
+        splitter.firstComponent = ScrollPaneFactory.createScrollPane(list, SideBorder.NONE)
+        // Closing the detail view removes the component instead of hiding it, so the splitter collapses
+        // cleanly and no layout jump is needed.
+        splitter.secondComponent = null
+
+        addToTop(buildHeader())
+        addToCenter(splitter)
+        addToBottom(buildStatusBar())
+
+        installListeners()
+        updateEmptyText()
+        scheduleSearch(immediately = true)
+    }
+
+    // ------------------------------------------------------------------ layout
+
+    private fun buildHeader(): BorderLayoutPanel {
+        val filters = DefaultActionGroup().apply {
+            add(TypeFilterAction(null, EgovBundle.message("search.filter.all")))
+            add(TypeFilterAction(EntryType.TERM, EgovBundle.message("search.filter.term")))
+            add(TypeFilterAction(EntryType.WORD, EgovBundle.message("search.filter.word")))
+            add(TypeFilterAction(EntryType.DOMAIN, EgovBundle.message("search.filter.domain")))
+            addSeparator()
+            add(FavoritesFilterAction())
+        }
+        val toolbar = ActionManager.getInstance()
+            .createActionToolbar(TOOLBAR_PLACE, filters, true)
+            .apply { targetComponent = this@EgovSearchPanel }
+
+        return BorderLayoutPanel().apply {
+            border = JBUI.Borders.empty(EgovSpacing.TINY, EgovSpacing.SMALL, 0, EgovSpacing.SMALL)
+            addToTop(searchField)
+            addToCenter(toolbar.component)
+        }
+    }
+
+    private fun buildStatusBar(): BorderLayoutPanel = BorderLayoutPanel().apply {
+        border = JBUI.Borders.empty(EgovSpacing.TINY, EgovSpacing.SMALL)
+        addToCenter(statusLabel)
+    }
+
+    // --------------------------------------------------------------- listeners
+
+    private fun installListeners() {
+        searchField.addDocumentListener(object : DocumentAdapter() {
+            override fun textChanged(e: DocumentEvent) = scheduleSearch()
+        })
+
+        // Down from the search field moves into the results, so the whole panel is reachable by keyboard.
+        searchField.textEditor.addKeyListener(object : KeyAdapter() {
+            override fun keyPressed(e: KeyEvent) {
+                if (e.keyCode == KeyEvent.VK_DOWN && model.size > 0) {
+                    list.requestFocusInWindow()
+                    list.selectedIndex = 0
+                    e.consume()
                 }
             }
-        }
-
-        val resultsScroll = JScrollPane(resultsList).apply {
-            preferredSize = Dimension(-1, 200)
-        }
-
-        val paginationPanel = JPanel().apply {
-            layout = BoxLayout(this, BoxLayout.Y_AXIS)
-            border = JBUI.Borders.empty(5)
-            
-            val pageRow = JPanel(FlowLayout(FlowLayout.CENTER, 5, 0)).apply {
-                add(prevBtn)
-                add(pageField)
-                add(totalPageLabel)
-                add(nextBtn)
-            }
-            
-            val sizeRow = JPanel(FlowLayout(FlowLayout.CENTER, 5, 0)).apply {
-                add(JLabel("표시:"))
-                add(pageSizeCombo)
-            }
-            
-            add(pageRow)
-            add(sizeRow)
-        }
-
-        val center = JPanel(BorderLayout())
-        center.add(resultsScroll, BorderLayout.CENTER)
-        center.add(paginationPanel, BorderLayout.SOUTH)
-        top.add(center, BorderLayout.CENTER)
-
-        // Detail Panel
-        val detailContent = JPanel(BorderLayout())
-        detailScroll = JScrollPane(detailPane).apply {
-            preferredSize = Dimension(-1, 200)
-            border = JBUI.Borders.compound(
-                JBUI.Borders.customLine(JBUI.CurrentTheme.ToolWindow.borderColor(), 1, 0, 0, 0),
-                JBUI.Borders.empty(5)
-            )
-        }
-        detailContent.add(detailScroll, BorderLayout.CENTER)
-        
-        val detailActions = JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
-            add(closeDetailBtn)
-        }
-        detailContent.add(detailActions, BorderLayout.NORTH)
-        detailContent.isVisible = false
-
-        // Bottom Actions
-        val bottom = JPanel(BorderLayout()).apply {
-            border = JBUI.Borders.empty(5)
-        }
-        val actionButtons = JPanel(FlowLayout(FlowLayout.LEFT, 2, 2))
-        actionButtons.add(copyBtn)
-        actionButtons.add(insertBtn)
-        
-        val bottomWrapper = JPanel(BorderLayout()).apply {
-            add(actionButtons, BorderLayout.WEST)
-            add(statusLabel, BorderLayout.CENTER)
-        }
-        bottom.add(bottomWrapper, BorderLayout.CENTER)
-
-        // Correcting layout
-        val content = JPanel(BorderLayout())
-        content.add(top, BorderLayout.CENTER)
-        content.add(detailContent, BorderLayout.SOUTH)
-        
-        add(content, BorderLayout.CENTER)
-        add(bottom, BorderLayout.SOUTH)
-
-        updateStatus()
-        runSearch()
-
-        project.messageBus.connect().subscribe(DictionarySettingsListener.TOPIC, object : DictionarySettingsListener {
-            override fun onSettingsChanged() {
-                runSearch()
-                updateStatus()
-            }
         })
 
-        resultsList.addListSelectionListener {
-            val r = resultsList.selectedValue
-            if (r != null) {
-                updateDetail(r.entry)
-                detailContent.isVisible = true
-                revalidate()
-                repaint()
+        list.addListSelectionListener { event ->
+            // Without this guard a single click fired twice, rebuilding the detail view each time.
+            if (event.valueIsAdjusting) return@addListSelectionListener
+            showDetail(list.selectedValue?.entry)
+        }
+
+        object : DoubleClickListener() {
+            override fun onDoubleClick(event: MouseEvent): Boolean {
+                insertSelected(settings.defaultStyle)
+                return true
             }
-        }
+        }.installOn(list)
 
-        closeDetailBtn.addActionListener {
-            resultsList.clearSelection()
-            detailContent.isVisible = false
-            revalidate()
-            repaint()
-        }
+        DumbAwareAction.create { insertSelected(settings.defaultStyle) }
+            .registerCustomShortcutSet(CommonShortcuts.ENTER, list, this)
+        DumbAwareAction.create { copySelected(settings.defaultStyle) }
+            .registerCustomShortcutSet(CommonShortcuts.getCopy(), list, this)
 
-        prevBtn.addActionListener {
-            if (currentPage > 0) {
-                currentPage--
-                updatePage()
-            }
-        }
+        // Bound to this panel's lifetime, so closing the tool window actually releases it.
+        ApplicationManager.getApplication().messageBus.connect(this)
+            .subscribe(EgovDictionaryListener.TOPIC, object : EgovDictionaryListener {
+                override fun dictionaryChanged() {
+                    ApplicationManager.getApplication().invokeLater({
+                        if (!Disposer.isDisposed(this@EgovSearchPanel)) scheduleSearch(immediately = true)
+                    }, com.intellij.openapi.application.ModalityState.any())
+                }
+            })
+    }
 
-        nextBtn.addActionListener {
-            if ((currentPage + 1) * pageSize < fullResults.size) {
-                currentPage++
-                updatePage()
-            }
-        }
+    // ------------------------------------------------------------------ search
 
-        searchField.addKeyListener(object : KeyAdapter() {
-            override fun keyReleased(e: KeyEvent) { runSearch() }
-        })
-        typeCombo.addActionListener { runSearch() }
-
-        pageField.addActionListener {
-            val totalPages = maxOf(1, (fullResults.size + pageSize - 1) / pageSize)
-            val requestedPage = pageField.text.toIntOrNull()
-            if (requestedPage != null && requestedPage in 1..totalPages) {
-                currentPage = requestedPage - 1
-                updatePage()
-            } else {
-                pageField.text = (currentPage + 1).toString()
-            }
-        }
-
-        copyBtn.addActionListener {
-            val r = resultsList.selectedValue ?: return@addActionListener
-            val abbr = r.entry.enAbbr ?: r.entry.enName ?: r.entry.koName
-            val camel = NameGenerator.fromAbbreviation(abbr).camel
-            val clip = Toolkit.getDefaultToolkit().systemClipboard
-            val sel = StringSelection(camel)
-            clip.setContents(sel, sel)
-        }
-        insertBtn.addActionListener {
-            val r = resultsList.selectedValue ?: return@addActionListener
-            val abbr = r.entry.enAbbr ?: r.entry.enName ?: r.entry.koName
-            val camel = NameGenerator.fromAbbreviation(abbr).camel
-            val editor = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).selectedTextEditor ?: return@addActionListener
-            
-            WriteCommandAction.runWriteCommandAction(project) {
-                val offset = editor.caretModel.offset
-                editor.document.insertString(offset, camel)
-                editor.caretModel.moveToOffset(offset + camel.length)
-            }
-            // Request focus back to editor
-            editor.contentComponent.requestFocusInWindow()
-        }
+    private fun scheduleSearch(immediately: Boolean = false) {
+        alarm.cancelAllRequests()
+        alarm.addRequest({ runSearch() }, if (immediately) 0 else DEBOUNCE_MS)
     }
 
     private fun runSearch() {
         val text = searchField.text
-        if (!service.ensureLoaded()) { updateStatus(); return }
-        val type = when (typeCombo.selectedIndex) {
-            1 -> EntryType.TERM
-            2 -> EntryType.WORD
-            3 -> EntryType.DOMAIN
-            else -> null
+        val type = typeFilter
+        val onlyFavorites = favoritesOnly
+        val ticket = generation.incrementAndGet()
+
+        if (service.status() != IndexStatus.READY) {
+            // Touching the index here is what schedules the background build.
+            service.indexIfReady()
+            model.removeAll()
+            updateEmptyText()
+            updateStatus(0)
+            return
         }
-        val idx = service.getIndex() ?: return
-        ApplicationManager.getApplication().executeOnPooledThread {
-            val results = idx.search(DictionaryIndex.Query(text = text, type = type))
-            SwingUtilities.invokeLater {
-                fullResults = results
-                currentPage = 0
-                updatePage()
+
+        AppExecutorUtil.getAppExecutorService().execute {
+            val results = try {
+                collect(text, type, onlyFavorites)
+            } catch (e: ProcessCanceledException) {
+                throw e
+            } catch (e: Throwable) {
+                emptyList()
             }
+            ApplicationManager.getApplication().invokeLater({
+                // A stale result is dropped rather than allowed to replace a newer one.
+                if (generation.get() != ticket) return@invokeLater
+                if (Disposer.isDisposed(this)) return@invokeLater
+                model.replaceAll(results)
+                if (results.isNotEmpty()) list.selectedIndex = -1
+                updateEmptyText()
+                updateStatus(results.size)
+            }, com.intellij.openapi.application.ModalityState.any())
         }
     }
 
-    private fun updatePage() {
-        resultsModel.clear()
-        val start = currentPage * pageSize
-        val end = minOf(start + pageSize, fullResults.size)
-        for (i in start until end) {
-            resultsModel.addElement(fullResults[i])
+    private fun collect(
+        text: String,
+        type: EntryType?,
+        onlyFavorites: Boolean,
+    ): List<DictionaryIndex.Ranked> {
+        val index = service.indexIfReady() ?: return emptyList()
+        totalCount = index.size
+        if (onlyFavorites) {
+            val starred = index.resolveAll(settings.favorites())
+                .filter { type == null || it.type == type }
+            return starred.mapIndexed { i, entry ->
+                DictionaryIndex.Ranked(entry, starred.size - i)
+            }
         }
-        val totalPages = maxOf(1, (fullResults.size + pageSize - 1) / pageSize)
-        pageField.text = (currentPage + 1).toString()
-        totalPageLabel.text = "/ $totalPages"
-        
-        prevBtn.isEnabled = currentPage > 0
-        nextBtn.isEnabled = (currentPage + 1) * pageSize < fullResults.size
+        return index.search(DictionaryIndex.Query(text = text, type = type), RESULT_LIMIT)
     }
 
-    private fun updateDetail(e: com.github.yohanki.egovconstant.data.StdEntry) {
-        val html = buildString {
-            append("<html><body style='font-family: sans-serif; font-size: 11pt;'>")
-            append("<h3 style='margin-bottom: 5px;'>${e.koName} <span style='color: gray; font-weight: normal;'>(${e.enAbbr ?: e.enName ?: "-"})</span></h3>")
-            append("<div style='margin-bottom: 10px;'><b>유형:</b> ${e.type} | <b>출처:</b> ${e.source}</div>")
+    // -------------------------------------------------------------------- view
 
-            if (!e.description.isNullOrBlank()) {
-                append("<p><b>설명:</b><br/>${e.description}</p>")
-            }
+    private fun showDetail(entry: StdEntry?) {
+        if (entry == null) {
+            splitter.secondComponent = null
+            return
+        }
+        splitter.secondComponent = ScrollPaneFactory.createScrollPane(
+            EgovEntryDetail.build(
+                entry = entry,
+                onCopy = { style -> copy(entry, style) },
+                onInsert = { style -> insert(entry, style) },
+            ),
+            SideBorder.NONE,
+        )
+    }
 
-            if (e.synonyms.isNotEmpty()) {
-                append("<p><b>동의어:</b> ${e.synonyms.joinToString(", ")}</p>")
-            }
+    /**
+     * Explains an empty list instead of leaving the platform's bare "Nothing to show".
+     *
+     * The custom-only branch matters: with that option on and nothing imported, the panel is
+     * permanently empty and the old UI gave no hint why or how to recover.
+     */
+    private fun updateEmptyText() {
+        val status = list.emptyText
+        status.clear()
 
-            if (e.type == EntryType.DOMAIN || !e.domainName.isNullOrBlank()) {
-                append("<hr/>")
-                append("<p><b>도메인 정보:</b><br/>")
-                append("명칭: ${e.domainName ?: "-"}<br/>")
-                append("유형: ${e.dataType ?: "-"} (${e.dataLength ?: "-"}${if (!e.dataScale.isNullOrBlank()) ", " + e.dataScale else ""})<br/>")
-                if (!e.allowedValues.isNullOrBlank()) {
-                    append("허용값: ${e.allowedValues}<br/>")
+        when {
+            service.status() != IndexStatus.READY ->
+                status.appendText(EgovBundle.message("search.empty.building"))
+
+            favoritesOnly && settings.favorites().isEmpty() ->
+                status.appendText(EgovBundle.message("search.empty.noFavorites"))
+
+            settings.useCustomOnly && service.userEntryCount() == 0 -> {
+                status.appendText(EgovBundle.message("search.empty.customOnly"))
+                status.appendSecondaryText(
+                    EgovBundle.message("search.empty.action.disableCustomOnly"),
+                    SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES,
+                ) {
+                    settings.useCustomOnly = false
+                    service.invalidate()
                 }
-                append("</p>")
             }
-            append("</body></html>")
+
+            searchField.text.isBlank() ->
+                status.appendText(EgovBundle.message("search.empty.initial", totalCount))
+
+            else -> {
+                status.appendText(EgovBundle.message("search.empty.noResults", searchField.text))
+                if (typeFilter != null) {
+                    status.appendSecondaryText(
+                        EgovBundle.message("search.empty.action.clearFilter"),
+                        SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES,
+                    ) {
+                        typeFilter = null
+                        scheduleSearch(immediately = true)
+                    }
+                }
+            }
         }
-        detailPane.text = html
-        detailPane.caretPosition = 0
     }
 
-    private fun updateStatus() {
-        statusLabel.text = service.getStatus()
+    private fun updateStatus(resultCount: Int) {
+        val text = when {
+            service.status() != IndexStatus.READY -> EgovBundle.message("search.status.building")
+            searchField.text.isBlank() -> EgovBundle.message("search.status.ready", totalCount)
+            else -> EgovBundle.message("search.status.results", resultCount, totalCount)
+        }
+        statusLabel.text = text
+        // Always tooltipped: the tool window is narrow enough that this line is routinely elided, and
+        // the old label had no tooltip, so the information was simply lost.
+        statusLabel.toolTipText = text
+    }
+
+    // ----------------------------------------------------------------- actions
+
+    private fun insertSelected(style: NameStyle) {
+        list.selectedValue?.entry?.let { insert(it, style) }
+    }
+
+    private fun copySelected(style: NameStyle) {
+        list.selectedValue?.entry?.let { copy(it, style) }
+    }
+
+    private fun copy(entry: StdEntry, style: NameStyle) {
+        val text = NameSuggestions.textFor(entry, style) ?: return
+        java.awt.Toolkit.getDefaultToolkit().systemClipboard
+            .setContents(StringSelection(text), null)
+        settings.noteUsed(entry.stableKey)
+    }
+
+    private fun insert(entry: StdEntry, style: NameStyle) {
+        val text = NameSuggestions.textFor(entry, style) ?: return
+        val editor = FileEditorManager.getInstance(project).selectedTextEditor ?: return
+        WriteCommandAction.runWriteCommandAction(project) {
+            val offset = editor.caretModel.offset
+            editor.document.insertString(offset, text)
+            editor.caretModel.moveToOffset(offset + text.length)
+        }
+        settings.noteUsed(entry.stableKey)
+        editor.contentComponent.requestFocusInWindow()
+    }
+
+    override fun dispose() = Unit
+
+    // ----------------------------------------------------------------- filters
+
+    private inner class TypeFilterAction(
+        private val type: EntryType?,
+        text: String,
+    ) : ToggleAction(text), DumbAware {
+
+        override fun isSelected(e: AnActionEvent): Boolean = !favoritesOnly && typeFilter == type
+
+        override fun setSelected(e: AnActionEvent, state: Boolean) {
+            typeFilter = type
+            favoritesOnly = false
+            scheduleSearch(immediately = true)
+        }
+
+        override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
+    }
+
+    private inner class FavoritesFilterAction :
+        ToggleAction(EgovBundle.message("search.filter.favorites"), null, AllIcons.Nodes.Favorite),
+        DumbAware {
+
+        override fun isSelected(e: AnActionEvent): Boolean = favoritesOnly
+
+        override fun setSelected(e: AnActionEvent, state: Boolean) {
+            favoritesOnly = state
+            scheduleSearch(immediately = true)
+        }
+
+        override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
+    }
+
+    private companion object {
+        private const val HISTORY_KEY = "egovconstant.search.history"
+        private const val DETAIL_PROPORTION_KEY = "egovconstant.detail.proportion"
+        private const val TOOLBAR_PLACE = "EgovConstantSearchFilters"
+
+        /** Long enough to skip intermediate keystrokes, short enough to feel immediate. */
+        private const val DEBOUNCE_MS = 180
+
+        /**
+         * Upper bound on displayed results.
+         *
+         * The old panel searched with no limit at all and paged the outcome, which meant a one-character
+         * query built thousands of result objects on every keystroke.
+         */
+        private const val RESULT_LIMIT = 500
     }
 }

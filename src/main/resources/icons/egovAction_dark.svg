@@ -1,0 +1,6 @@
+<!-- 16x16 lookup/action icon, dark theme. Same geometry as egovAction.svg. -->
+<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <path d="M2 7.5H10A4 4 0 1 0 8.83 10.33"
+        stroke="#CED0D6" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M11.5 11.5H14" stroke="#CED0D6" stroke-width="1" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,15 @@
+<!--
+  16x16 icon for completion lookup items and toolbar actions, light theme.
+
+  Bowl centred on (6, 7.5) with r=4, leaving room for a caret at (11.5, 11.5)-(14, 11.5) that shares the
+  bowl's baseline. The caret reads as "this produces an identifier"; it is omitted from the 13px tool
+  window variant, where a 2.5px segment would be noise rather than meaning.
+
+  This is a separate drawing rather than a scaled copy: the previous single 16x16 asset was reused for
+  the 13x13 stripe, a non-integer 0.8125x reduction that blurred a 1px stroke.
+-->
+<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <path d="M2 7.5H10A4 4 0 1 0 8.83 10.33"
+        stroke="#6C707E" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M11.5 11.5H14" stroke="#6C707E" stroke-width="1" stroke-linecap="round"/>
+</svg>

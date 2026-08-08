@@ -1,0 +1,25 @@
+<!-- Loaded only when org.jetbrains.kotlin is present. -->
+<idea-plugin>
+    <extensions defaultExtensionNs="org.jetbrains.kotlin">
+        <supportsKotlinPluginMode supportsK1="true" supportsK2="true"/>
+    </extensions>
+
+    <extensions defaultExtensionNs="com.github.yohanki.egovconstant">
+        <languageSupport
+                language="kotlin"
+                implementationClass="com.github.yohanki.egovconstant.lang.KotlinEgovLanguageSupport"/>
+    </extensions>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <completion.contributor
+                language="kotlin"
+                implementationClass="com.github.yohanki.egovconstant.completion.EgovCompletionContributor"/>
+
+        <intentionAction>
+            <language>kotlin</language>
+            <className>com.github.yohanki.egovconstant.intention.EgovRenameIntention</className>
+            <category>eGovConstant</category>
+            <descriptionDirectoryName>EgovRename</descriptionDirectoryName>
+        </intentionAction>
+    </extensions>
+</idea-plugin>

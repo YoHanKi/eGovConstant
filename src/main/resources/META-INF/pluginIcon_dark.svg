@@ -1,0 +1,10 @@
+<!--
+  Marketplace / plugin manager logo, dark theme. Same geometry as pluginIcon.svg with a lifted blue so
+  the tile does not sink into a dark listing: white on #2B6CD4 is 5.00:1.
+-->
+<svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect x="1" y="1" width="38" height="38" rx="9" fill="#2B6CD4"/>
+  <path d="M7 21H25A9 9 0 1 0 22.36 27.36"
+        stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M26.5 30H33" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"/>
+</svg>
