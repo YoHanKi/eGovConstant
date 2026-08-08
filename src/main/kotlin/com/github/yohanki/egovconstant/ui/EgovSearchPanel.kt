@@ -236,6 +236,7 @@ class EgovSearchPanel(private val project: Project) : BorderLayoutPanel(), com.i
     ): List<DictionaryIndex.Ranked> {
         val index = service.indexIfReady() ?: return emptyList()
         totalCount = index.size
+
         if (onlyFavorites) {
             val starred = index.resolveAll(settings.favorites())
                 .filter { type == null || it.type == type }
@@ -243,6 +244,18 @@ class EgovSearchPanel(private val project: Project) : BorderLayoutPanel(), com.i
                 DictionaryIndex.Ranked(entry, starred.size - i)
             }
         }
+
+        // With nothing typed and no filter there is nothing to rank on, and listing the dictionary in key
+        // order just fills the panel with arbitrary three-syllable terms. Offer what the user reached for
+        // recently, or fall through to the empty-state hint. A type filter is a deliberate "browse this
+        // category" request, though -- there are only 106 domains -- so that still lists.
+        if (text.isBlank() && type == null) {
+            val recent = index.resolveAll(settings.recentlyUsed())
+            return recent.mapIndexed { i, entry ->
+                DictionaryIndex.Ranked(entry, recent.size - i)
+            }
+        }
+
         return index.search(DictionaryIndex.Query(text = text, type = type), RESULT_LIMIT)
     }
 
@@ -366,6 +379,14 @@ class EgovSearchPanel(private val project: Project) : BorderLayoutPanel(), com.i
             favoritesOnly = false
             scheduleSearch(immediately = true)
         }
+
+        /**
+         * Required for the label to appear at all.
+         *
+         * An `ActionToolbar` renders icons, not text, so these filters showed up as four blank round
+         * buttons -- the label was set but never drawn.
+         */
+        override fun displayTextInToolbar(): Boolean = true
 
         override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
     }

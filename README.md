@@ -1,6 +1,8 @@
 # eGovConstant
 
 ![Build](https://github.com/YoHanKi/eGovConstant/workflows/Build/badge.svg)
+[![Version](https://img.shields.io/jetbrains/plugin/v/29497-egovconstant.svg)](https://plugins.jetbrains.com/plugin/29497-egovconstant)
+[![Downloads](https://img.shields.io/jetbrains/plugin/d/29497-egovconstant.svg)](https://plugins.jetbrains.com/plugin/29497-egovconstant)
 
 <!-- Plugin description -->
 **7,200 entries of the Korean government naming standard, inside your IDE.** Search in Korean, insert a
@@ -62,6 +64,9 @@ IDE 언어 설정에 따라 영어와 한국어를 모두 지원합니다.
 **From the IDE**
 <kbd>Settings/Preferences</kbd> → <kbd>Plugins</kbd> → <kbd>Marketplace</kbd> → search for
 "eGovConstant" → <kbd>Install</kbd>
+
+**From JetBrains Marketplace**
+[plugins.jetbrains.com/plugin/29497-egovconstant](https://plugins.jetbrains.com/plugin/29497-egovconstant)
 
 **Manually**
 Download the [latest release](https://github.com/YoHanKi/eGovConstant/releases/latest), then
