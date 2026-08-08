@@ -284,3 +284,20 @@ jobs:
             --target main \
             --title "${{ steps.version.outputs.next }}" \
             --notes-file ./build/tmp/release_note.txt
+
+      # Signing and publishing happen here rather than in a workflow listening for the `release` event.
+      # GitHub deliberately does not start workflows from events raised with GITHUB_TOKEN, so the release
+      # created above never woke anything up: 2.0.0 was tagged with no assets and never reached the
+      # Marketplace. Doing it in the same job removes the indirection entirely.
+      - name: Publish to JetBrains Marketplace
+        env:
+          PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
+          CERTIFICATE_CHAIN: ${{ secrets.CERTIFICATE_CHAIN }}
+          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+          PRIVATE_KEY_PASSWORD: ${{ secrets.PRIVATE_KEY_PASSWORD }}
+        run: ./gradlew publishPlugin
+
+      - name: Attach the plugin to the release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ steps.version.outputs.next }}" ./build/distributions/*
