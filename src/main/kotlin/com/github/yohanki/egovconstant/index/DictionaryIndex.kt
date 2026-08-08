@@ -574,7 +574,17 @@ class DictionaryIndex(entries: List<StdEntry>) {
         private const val K_TOKEN_PREFIX = 0.45
         private const val K_CONTAINS = 0.30
         private const val K_SUBSEQUENCE = 0.22
-        private const val K_FUZZY = 0.18
+
+        /**
+         * Ranked above [K_SUBSEQUENCE] on purpose, and calibrated against live data.
+         *
+         * A near-exact string is much stronger evidence than a scattered subsequence: searching `user_nn`
+         * should surface `USER_NM`, one character away, ahead of `USER_ENG_NM`, which only matches because
+         * its letters happen to appear in order. At 0.18 it did not -- the typo scored 1,380 against the
+         * subsequence match's 1,720. Multiplied by a similarity of at least [FUZZY_MIN_SIMILARITY], this
+         * keeps genuine near-misses above subsequence hits without reaching prefix territory.
+         */
+        private const val K_FUZZY = 0.34
 
         // Field weights.
         private const val W_KO = 1.00

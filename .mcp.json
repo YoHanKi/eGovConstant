@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "egovconstant": {
+      "command": "node",
+      "args": ["tools/mcp/egovconstant-mcp.mjs"],
+      "env": {
+        "EGOVCONSTANT_HOST": "127.0.0.1",
+        "EGOVCONSTANT_PORT": "63342"
+      }
+    }
+  }
+}

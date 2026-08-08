@@ -77,6 +77,40 @@ class BundledDictionaryTest {
         assertTrue(index.search(DictionaryIndex.Query("zzzzzzzz"), limit = 1000).isEmpty())
     }
 
+    /**
+     * Ranking against the full dataset, where competition is real.
+     *
+     * Every expectation here was checked against a running IDE first. The typo case in particular only
+     * passes because the fuzzy weight was raised: with 7,200 entries competing, `USER_NM` initially ranked
+     * below `USER_ENG_NM`, which matches `usernn` only as a scattered subsequence.
+     */
+    @Test
+    fun `realistic queries rank the obvious answer first`() {
+        val index = DictionaryIndex(entries)
+
+        fun topAbbr(query: String): String? =
+            index.search(DictionaryIndex.Query(query), limit = 5).firstOrNull()?.entry?.enAbbr
+
+        assertEquals("USER", topAbbr("사용자"))
+        assertEquals("USER_NM", topAbbr("사용자명"))
+        assertEquals("USER_NM", topAbbr("usernm"))
+        assertEquals("YMD", topAbbr("ymd"))
+        assertEquals("AMT", topAbbr("금액"))
+        assertEquals("NM", topAbbr("nm"))
+        // One character wrong, and still the best answer.
+        assertEquals("USER_NM", topAbbr("user_nn"))
+    }
+
+    /** Initial-consonant search against the real dataset, including the entry a user most likely wants. */
+    @Test
+    fun `initial consonant search finds real entries`() {
+        val index = DictionaryIndex(entries)
+        val hits = index.search(DictionaryIndex.Query("ㅅㅇㅈ"), limit = 30).map { it.entry.koName }
+        assertTrue("expected 사용자 among $hits", hits.contains("사용자"))
+        assertTrue(hits.contains("승인자"))
+        assertTrue(hits.all { it.length >= 3 })
+    }
+
     private companion object {
         private const val TOTAL_ENTRIES = 7200
         private const val TERM_COUNT = 5395

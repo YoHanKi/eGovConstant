@@ -218,11 +218,28 @@ class DictionaryIndexTest {
         assertFalse(hits.contains("가동개시일자"))
     }
 
-    /** Typo tolerance now applies to abbreviations, where the old fuzzy branch was dead. */
+    /**
+     * Typo tolerance now applies to abbreviations, where the old fuzzy branch was dead: it only ever
+     * compared against the Korean name, so a Korean-to-Latin comparison could never come within the
+     * threshold and the branch never fired for the English queries completion produces.
+     *
+     * The result must also rank first. Against the real dataset a one-character typo initially landed
+     * below `USER_ENG_NM`, which matched only as a scattered subsequence.
+     */
     @Test
-    fun `a mistyped abbreviation still matches`() {
+    fun `a mistyped abbreviation ranks first`() {
         val hits = index.search(DictionaryIndex.Query("user_nn")).map { it.entry.enAbbr }
-        assertTrue("expected USER_NM for a one-character typo", hits.contains("USER_NM"))
+        assertTrue("expected USER_NM for a one-character typo, got $hits", hits.contains("USER_NM"))
+        assertEquals("USER_NM", hits.first())
+    }
+
+    /** A near-miss must beat a subsequence match on the same query. */
+    @Test
+    fun `a near-exact match outranks a subsequence match`() {
+        val subsequenceDecoy = term("사용자영문명", "USER_ENG_NM")
+        val withDecoy = DictionaryIndex(entries + subsequenceDecoy)
+        val hits = withDecoy.search(DictionaryIndex.Query("user_nn")).map { it.entry.enAbbr }
+        assertEquals("USER_NM", hits.first())
     }
 
     // -------------------------------------------------------------- mechanics
