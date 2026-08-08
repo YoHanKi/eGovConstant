@@ -2,7 +2,12 @@
 
 # eGovConstant Changelog
 
-## [2.0.0]
+<!--
+  Notes for the next release go under [Unreleased]. The release job in .github/workflows/build.yml runs
+  patchChangelog, which renames this heading to the version it computed - so writing the version here by
+  hand would produce two sections with the same number.
+-->
+## [Unreleased]
 ### Added
 - 영어/한글 UI 동시 지원. IDE 언어 설정을 따르며, 기존에 하드코딩돼 있던 문자열 40여 개를 리소스 번들로 분리.
 - 한글 초성 검색. `ㅅㅇㅈ` 로 `사용자`, `승인자`, `사업장` 등을 찾을 수 있습니다.

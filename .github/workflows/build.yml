@@ -248,15 +248,17 @@ jobs:
       - name: Determine next version
         id: version
         run: |
-          NEXT=$(scripts/next-version.sh)
-          LEVEL=$(scripts/next-version.sh --level-only)
+          # Invoked through bash rather than relying on the executable bit, which is easy to lose on a
+          # checkout from a Windows working tree.
+          NEXT=$(bash scripts/next-version.sh)
+          LEVEL=$(bash scripts/next-version.sh --level-only)
           echo "next=$NEXT" >> "$GITHUB_OUTPUT"
           echo "Bumping $LEVEL to $NEXT"
 
       - name: Apply version and changelog
         run: |
           sed -i "s|^pluginVersion *=.*|pluginVersion = ${{ steps.version.outputs.next }}|" gradle.properties
-          scripts/prepare-changelog.sh
+          bash scripts/prepare-changelog.sh
           ./gradlew patchChangelog
 
       # [skip ci] keeps this push from re-triggering the workflow
