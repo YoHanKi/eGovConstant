@@ -57,12 +57,14 @@ intellijPlatform {
         name = providers.gradleProperty("pluginName")
         version = providers.gradleProperty("pluginVersion")
 
-        // Extract the <!-- Plugin description --> section from README.md and provide for the plugin's manifest
-        description = providers.fileContents(layout.projectDirectory.file("README.md")).asText.map {
+        // Extract the <!-- Plugin description --> section from README.md and provide for the plugin's manifest.
+        // Read as bytes and decode explicitly: `asText` uses the build JVM's default charset, which
+        // mangles the Korean half of the description on a non-UTF-8 platform.
+        description = providers.fileContents(layout.projectDirectory.file("README.md")).asBytes.map { bytes ->
             val start = "<!-- Plugin description -->"
             val end = "<!-- Plugin description end -->"
 
-            with(it.lines()) {
+            with(String(bytes, Charsets.UTF_8).lines()) {
                 if (!containsAll(listOf(start, end))) {
                     throw GradleException("Plugin description section not found in README.md:\n$start ... $end")
                 }

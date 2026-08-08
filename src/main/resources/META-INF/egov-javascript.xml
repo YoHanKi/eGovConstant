@@ -1,0 +1,19 @@
+<!--
+  Loaded only when the JavaScript plugin is present (WebStorm, IntelliJ IDEA Ultimate, ...).
+
+  Registered for JavaScript; TypeScript inherits it, since the TypeScript language extends JavaScript in
+  the platform's language hierarchy and LanguageExtension walks base languages.
+-->
+<idea-plugin>
+    <extensions defaultExtensionNs="com.github.yohanki.egovconstant">
+        <languageSupport
+                language="JavaScript"
+                implementationClass="com.github.yohanki.egovconstant.lang.JavaScriptEgovLanguageSupport"/>
+    </extensions>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <completion.contributor
+                language="JavaScript"
+                implementationClass="com.github.yohanki.egovconstant.completion.EgovCompletionContributor"/>
+    </extensions>
+</idea-plugin>

@@ -1,0 +1,24 @@
+<!--
+  Loaded only when com.intellij.database is present (IntelliJ IDEA Ultimate, DataGrip).
+
+  SQL is arguably the closest fit for this dictionary: the Korean administrative terminology standard
+  defines database column names, complete with the domain and data-type metadata the bundled dataset
+  carries. It was unreachable until now only because the plugin declared Java and Kotlin as hard
+  dependencies, so DataGrip could not install it.
+
+  Declaration detection comes from the platform's PsiNameIdentifierOwner rather than SQL PSI, so no
+  compile-time dependency on the database plugin is needed.
+-->
+<idea-plugin>
+    <extensions defaultExtensionNs="com.github.yohanki.egovconstant">
+        <languageSupport
+                language="SQL"
+                implementationClass="com.github.yohanki.egovconstant.lang.SqlEgovLanguageSupport"/>
+    </extensions>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <completion.contributor
+                language="SQL"
+                implementationClass="com.github.yohanki.egovconstant.completion.EgovCompletionContributor"/>
+    </extensions>
+</idea-plugin>

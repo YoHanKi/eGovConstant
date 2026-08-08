@@ -1,108 +1,95 @@
-<!-- Plugin Configuration File. Read more: https://plugins.jetbrains.com/docs/intellij/plugin-configuration-file.html -->
+<!--
+  Plugin descriptor.
+
+  Deliberately carries no <version>, <description> or <change-notes>. Those are injected by
+  patchPluginXml from gradle.properties, README.md and CHANGELOG.md respectively, so the ~80 lines that
+  used to live here were discarded on every build - and had already drifted out of sync with the
+  changelog they duplicated.
+
+  Only com.intellij.modules.platform is a hard dependency. Java and Kotlin used to be hard dependencies,
+  which meant WebStorm, DataGrip and PyCharm Community refused to install the plugin at all.
+-->
 <idea-plugin>
     <id>com.github.yohanki.egovconstant</id>
     <name>eGovConstant</name>
     <vendor>yohanki</vendor>
 
-    <version>1.6.4</version>
-
     <depends>com.intellij.modules.platform</depends>
-    <depends>com.intellij.java</depends>
-    <depends>org.jetbrains.kotlin</depends>
 
-    <description><![CDATA[
-      eGovConstant is an IntelliJ IDEA plugin that recommends standardized variable names based on Korean government and public standard dictionaries.<br>
-      <br>
-      행정표준용어 및 공공기관 표준 사전을 기반으로 표준화된 변수명을 추천해주는 플러그인입니다.<br>
-      <br>
-      주요 기능:<br>
-      <ul>
-        <li>내장 표준 데이터셋 제공 (용어, 단어, 도메인)</li>
-        <li>JSON 데이터를 통한 사용자 정의 사전 임포트</li>
-        <li>Custom 데이터만 사용 토글 기능 추가</li>
-        <li>도구 창을 통한 용어 검색 및 코드 삽입</li>
-        <li>Java/Kotlin 변수 선언 시 실시간 자동 완성 추천</li>
-        <li>기존 변수명을 표준 용어로 변경하는 리네임 인텐션</li>
-      </ul>
-    ]]></description>
+    <resource-bundle>messages.EgovBundle</resource-bundle>
 
-    <change-notes><![CDATA[
-      <h3>1.6.4</h3>
-      <ul>
-        <li>변수 추천 개수 옵션 다양화: 기존 20, 40개에서 5, 10, 20, 40개 중 선택 가능하도록 개선.</li>
-      </ul>
-      <h3>1.6.2</h3>
-      <ul>
-        <li>코틀린 변수 추천 기능 개선: val, var 이후 접두어 없이도 변수명 추천이 즉시 나타나도록 수정.</li>
-        <li>변수 추천 우선순위 상향: 전자정부 표준 용어 추천이 IDE 기본 추천보다 먼저 표시되도록 개선.</li>
-        <li>설정 화면 리뉴얼:
-            <ul>
-                <li>'변수 추가' 탭 신설: JSON 데이터를 통한 사용자 정의 변수 추가 기능을 별도 탭으로 분리.</li>
-                <li>'변수 추천 활성화' 옵션 추가.</li>
-                <li>'변수 추천 개수' 설정 추가 (20개 또는 40개 선택 가능).</li>
-                <li>'커스텀 데이터만 사용' 체크박스 유지.</li>
-            </ul>
-        </li>
-      </ul>
-      <h3>1.5.0</h3>
-      <ul>
-        <li>UI 반응성 개선: 화면 크기에 따른 버튼 및 체크박스 배치 최적화</li>
-        <li>검색 결과 페이지 이동 기능 고도화: 현재 페이지 직접 입력 이동 기능 추가</li>
-        <li>검색 페이지 레이아웃 개선: 좁은 화면에서도 내비게이션 요소가 가려지지 않도록 수직 스택 구조 적용</li>
-        <li>설정 탭 레이아웃 조정: '커스텀 데이터만 사용' 옵션 위치 변경</li>
-        <li>검색 페이지 이동 버튼 비활성화 버그 수정</li>
-        <li>UI 버튼 텍스트 간소화 및 여백 최적화를 통한 좁은 화면 대응 강화</li>
-      </ul>
-      <h3>1.4.1</h3>
-      <ul>
-        <li>사용하지 않는 Apache POI 의존성 및 엑셀 로직 제거</li>
-        <li>프로젝트 구조 정리 및 빌드 스크립트 최적화</li>
-      </ul>
-      <h3>1.4.0</h3>
-      <ul>
-        <li>검색 추천 알고리즘 고도화 (가중치 기반 랭킹 최적화)</li>
-        <li>CamelCase 입력 대응 자동 완성 지원 (중간 대문자 기준 검색)</li>
-        <li>자동 완성 추천 항목 확대 (최대 40개)</li>
-        <li>검색 결과 페이지당 표시 개수 선택 기능 추가</li>
-      </ul>
-      <h3>1.3.0</h3>
-      <ul>
-        <li>사용자 인터페이스(UI) 한글화 지원</li>
-        <li>"커스텀 데이터만 사용" 토글 시 검색 결과 즉시 반영</li>
-        <li>설정 변경(임포트, 리셋 등) 시 UI 실시간 업데이트</li>
-        <li>검색 성능 최적화</li>
-      </ul>
-      <h3>1.2.0</h3>
-      <ul>
-        <li>JSON 입력 시 자동 템플릿 완성 기능 추가 ('{' 입력 시)</li>
-        <li>"Custom 데이터만 사용" 모드 개선 (커스텀 데이터 없을 경우 검색 결과 미표시)</li>
-        <li>데이터 관리 구조 개선 (Map 기반 구조 도입)</li>
-        <li>설정 유지 및 데이터 영속성 강화</li>
-      </ul>
-      <h3>1.1.0</h3>
-      <ul>
-        <li>"Custom 데이터만 사용" 토글 기능 추가 (설정 탭)</li>
-        <li>내부 데이터 관리 로직(CanonicalStore) 개선</li>
-      </ul>
-      <h3>1.0.0</h3>
-      <ul>
-        <li>행정표준용어 기반 자동 완성 및 리네임 기능 추가</li>
-        <li>JSON 형식의 사전 데이터 임포트 기능 추가</li>
-        <li>eGovConstant 도구 창 UI 개선</li>
-      </ul>
-    ]]></change-notes>
+    <!-- Language support loads only where the corresponding plugin exists. -->
+    <depends optional="true" config-file="egov-java.xml">com.intellij.java</depends>
+    <depends optional="true" config-file="egov-kotlin.xml">org.jetbrains.kotlin</depends>
+    <depends optional="true" config-file="egov-sql.xml">com.intellij.database</depends>
+    <depends optional="true" config-file="egov-javascript.xml">JavaScript</depends>
 
-
-    <extensions defaultExtensionNs="org.jetbrains.kotlin">
-        <supportsKotlinPluginMode supportsK1="true" supportsK2="true"/>
-    </extensions>
+    <extensionPoints>
+        <extensionPoint
+                name="languageSupport"
+                beanClass="com.intellij.lang.LanguageExtensionPoint"
+                dynamic="true">
+            <with attribute="implementationClass"
+                  implements="com.github.yohanki.egovconstant.lang.EgovLanguageSupport"/>
+        </extensionPoint>
+    </extensionPoints>
 
     <extensions defaultExtensionNs="com.intellij">
-        <toolWindow factoryClass="com.github.yohanki.egovconstant.ui.EgovToolWindowFactory" id="eGovConstant" icon="/icons/egov_e.svg" doNotActivateOnStart="true"/>
-        <completion.contributor language="JAVA" implementationClass="com.github.yohanki.egovconstant.completion.EgovCompletionContributor"/>
-        <completion.contributor language="kotlin" implementationClass="com.github.yohanki.egovconstant.completion.EgovCompletionContributor"/>
+        <toolWindow
+                id="eGovConstant"
+                factoryClass="com.github.yohanki.egovconstant.ui.EgovToolWindowFactory"
+                icon="/icons/egovToolWindow.svg"
+                anchor="right"
+                doNotActivateOnStart="true"/>
+
+        <projectConfigurable
+                id="settings.egovconstant"
+                instance="com.github.yohanki.egovconstant.ui.EgovConfigurable"
+                parentId="tools"
+                bundle="messages.EgovBundle"
+                key="settings.title"/>
+
+        <!--
+          Registered once, for every language, rather than once per language descriptor.
+
+          Registering the same class under both <language>JAVA</language> and <language>kotlin</language>
+          made the platform report "2 intention duplicates found" as a SEVERE error, which surfaces to the
+          user as an IDE error notification. Scoping is done in the action's availability check instead:
+          it requires an EgovLanguageSupport for the element's language, which is the same extension point
+          that decides where the plugin has support at all - one source of truth, and it covers SQL and
+          JavaScript without further registrations.
+
+          The pre-2.0 registration also omitted <language>, but had no such check, so the action appeared
+          in the Alt+Enter menu of every file type - JSON, YAML, Markdown - as long as the word under the
+          caret was at least two characters long.
+        -->
         <intentionAction>
             <className>com.github.yohanki.egovconstant.intention.EgovRenameIntention</className>
+            <category>eGovConstant</category>
+            <descriptionDirectoryName>EgovRename</descriptionDirectoryName>
         </intentionAction>
+
+        <!-- Carries a 1.x project-level dictionary over to application-level storage, once per project. -->
+        <postStartupActivity
+                implementation="com.github.yohanki.egovconstant.data.EgovLegacyMigrationActivity"/>
+
+        <!--
+          Stops the spell checker underlining standard abbreviations.
+
+          A name built from this dictionary is never an English word - userNm, regYmd, bplcSeCd - so
+          following the standard otherwise means a wavy line under every name the plugin suggests.
+        -->
+        <spellchecker.dictionary.checker
+                implementation="com.github.yohanki.egovconstant.spellcheck.EgovDictionaryChecker"/>
+
+        <!-- Lets external tooling query the dictionary over the IDE's built-in server. -->
+        <httpRequestHandler
+                implementation="com.github.yohanki.egovconstant.http.EgovDictionaryRestService"/>
+
+        <notificationGroup
+                id="eGovConstant"
+                displayType="BALLOON"
+                bundle="messages.EgovBundle"
+                key="notification.group"/>
     </extensions>
 </idea-plugin>

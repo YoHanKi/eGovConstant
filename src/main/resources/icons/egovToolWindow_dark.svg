@@ -1,0 +1,8 @@
+<!--
+  Tool window stripe icon, dark theme. Same geometry as egovToolWindow.svg.
+  #CED0D6 is the New UI dark icon stroke: 8.95:1 against the dark tool window background.
+-->
+<svg width="13" height="13" viewBox="0 0 13 13" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <path d="M2 6.5H11A4.5 4.5 0 1 0 9.68 9.68"
+        stroke="#CED0D6" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

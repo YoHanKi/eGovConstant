@@ -1,0 +1,16 @@
+<!--
+  Tool window stripe icon, light theme.
+
+  Geometry: bowl centred on (6.5, 6.5) with r=4.5, so the crossbar runs the full diameter from
+  (2, 6.5) to (11, 6.5) and the bowl leaves a 45-degree aperture at the lower right - a lowercase "e".
+  Every straight stroke sits on a half-integer coordinate so a 1px stroke covers exactly one pixel row
+  at 100% scale.
+
+  Colour is the New UI light icon stroke, #6C707E: 4.64:1 against the light tool window background.
+  The old asset used #CED0D6, a dark-theme-only value, which measured 1.45:1 on light backgrounds -
+  the icon was effectively invisible for anyone on the default light theme.
+-->
+<svg width="13" height="13" viewBox="0 0 13 13" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <path d="M2 6.5H11A4.5 4.5 0 1 0 9.68 9.68"
+        stroke="#6C707E" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

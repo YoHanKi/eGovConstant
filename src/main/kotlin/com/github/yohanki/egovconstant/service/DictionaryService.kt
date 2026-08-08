@@ -1,119 +1,179 @@
 package com.github.yohanki.egovconstant.service
 
-import com.github.yohanki.egovconstant.data.CanonicalStore
+import com.github.yohanki.egovconstant.data.DictionaryJsonWriter
+import com.github.yohanki.egovconstant.data.EgovDictionaryStore
+import com.github.yohanki.egovconstant.data.EgovSettings
+import com.github.yohanki.egovconstant.data.ImportPolicy
+import com.github.yohanki.egovconstant.data.ImportSummary
 import com.github.yohanki.egovconstant.data.StdEntry
-import com.github.yohanki.egovconstant.data.toEntry
 import com.github.yohanki.egovconstant.index.DictionaryIndex
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
-import com.intellij.openapi.diagnostic.Logger
-import com.intellij.openapi.progress.ProgressIndicator
+import com.intellij.openapi.components.service
+import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
-import com.intellij.openapi.progress.Task
-import com.intellij.openapi.project.Project
+import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.messages.Topic
-import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
-interface DictionarySettingsListener {
-    fun onSettingsChanged()
+/** Notified whenever the dictionary or a setting that affects it changes. */
+interface EgovDictionaryListener {
+    fun dictionaryChanged()
 
     companion object {
-        val TOPIC = Topic.create("eGovConstant Settings Changed", DictionarySettingsListener::class.java)
+        @Topic.AppLevel
+        val TOPIC: Topic<EgovDictionaryListener> =
+            Topic.create("eGovConstant dictionary changed", EgovDictionaryListener::class.java)
     }
 }
 
-@Service(Service.Level.PROJECT)
-class DictionaryService(private val project: Project) {
+/** Whether the index is usable yet. */
+enum class IndexStatus { NOT_STARTED, BUILDING, READY }
 
-    private val log = Logger.getInstance(DictionaryService::class.java)
+/**
+ * Owns the search index and is the only thing allowed to build one.
+ *
+ * ## Why ownership is centralized
+ *
+ * Index construction previously happened in four separate places, guarded only by a `@Volatile`
+ * null check. `@Volatile` gives visibility, not atomicity, so two completion threads arriving together
+ * each built a full index and one was thrown away. Worse, the lazy build ran wherever it was first
+ * touched -- including the tool window constructor on the event dispatch thread, where it parsed the
+ * bundled files and indexed 7,200 entries while the UI was blocked.
+ *
+ * Now there is a single build path, it always runs on a background executor, and the result is swapped
+ * in atomically. Callers ask for the index and get `null` if it is not ready rather than causing it to
+ * be built underneath them.
+ */
+@Service(Service.Level.APP)
+class DictionaryService {
 
-    @Volatile private var index: DictionaryIndex? = null
-    private val store: CanonicalStore get() = project.getService(CanonicalStore::class.java)
+    private val log = logger<DictionaryService>()
 
-    fun getIndex(): DictionaryIndex? {
-        if (index == null) {
-            ensureLoaded()
-        }
-        return index
+    private val index = AtomicReference<DictionaryIndex?>(null)
+    private val building = AtomicBoolean(false)
+
+    private val store: EgovDictionaryStore get() = EgovDictionaryStore.getInstance()
+    private val settings: EgovSettings get() = EgovSettings.getInstance()
+
+    /**
+     * The index, or `null` when it is still being built.
+     *
+     * Never blocks and never builds on the calling thread. A background build is scheduled if none is
+     * running, so the first caller warms the index for the next one.
+     */
+    fun indexIfReady(): DictionaryIndex? {
+        val current = index.get()
+        if (current != null) return current
+        scheduleBuild()
+        return null
     }
 
-    fun getStatus(): String {
-        val effective = store.getEffectiveEntries()
-        val count = effective.size
-        val summary = store.state.lastImportSummary
-        return if (summary != null) {
-            "총 $count 개의 변수. 추가된 변수: ${java.time.Instant.ofEpochMilli(summary.importedAt)}. 추가: ${summary.addedCount}, 병합: ${summary.mergedCount}"
-        } else {
-            "총 $count 개의 변수 (기본 값)"
-        }
+    fun status(): IndexStatus = when {
+        index.get() != null -> IndexStatus.READY
+        building.get() -> IndexStatus.BUILDING
+        else -> IndexStatus.NOT_STARTED
     }
 
-    fun loadFromJson(
-        json: String, 
-        onDone: ((CanonicalStore.ImportSummary?) -> Unit)? = null,
-        onError: ((Exception) -> Unit)? = null
-    ) {
-        val task = object : Task.Backgroundable(project, "Importing eGov Dictionary") {
-            var summary: CanonicalStore.ImportSummary? = null
-            var error: Exception? = null
-            override fun run(indicator: ProgressIndicator) {
-                try {
-                    val gson = com.google.gson.Gson()
-                    val type = object : com.google.gson.reflect.TypeToken<List<com.github.yohanki.egovconstant.data.StdEntryState>>() {}.type
-                    val states = gson.fromJson<List<com.github.yohanki.egovconstant.data.StdEntryState>>(json, type)
-                    if (states == null) throw Exception("Empty or invalid JSON")
-                    val entries = states.map { it.toEntry() }
-                    summary = store.importEntries(entries)
-                    index = DictionaryIndex(store.getEffectiveEntries())
-                    project.messageBus.syncPublisher(DictionarySettingsListener.TOPIC).onSettingsChanged()
-                } catch (e: Exception) {
-                    log.warn("Failed to load JSON", e)
-                    error = e
-                }
+    /**
+     * Builds the index on the calling thread.
+     *
+     * Only for background contexts that genuinely need a result now -- a REST request, or a test.
+     */
+    fun indexBlocking(): DictionaryIndex {
+        index.get()?.let { return it }
+        val built = buildIndex()
+        index.set(built)
+        return built
+    }
+
+    /** Runs a search, returning an empty list when the index is not ready yet. */
+    fun search(
+        query: DictionaryIndex.Query,
+        limit: Int = DictionaryIndex.DEFAULT_LIMIT,
+    ): List<DictionaryIndex.Ranked> {
+        val idx = indexIfReady() ?: return emptyList()
+        // Forwarded so a search abandoned mid-flight actually stops instead of running to completion.
+        return idx.search(query, limit) { ProgressManager.checkCanceled() }
+    }
+
+    private fun scheduleBuild() {
+        if (!building.compareAndSet(false, true)) return
+        AppExecutorUtil.getAppExecutorService().execute {
+            try {
+                val built = buildIndex()
+                index.set(built)
+                notifyChanged()
+            } catch (e: ProcessCanceledException) {
+                // Must propagate: swallowing this breaks platform cancellation.
+                throw e
+            } catch (e: Throwable) {
+                log.warn("Failed to build the eGovConstant dictionary index", e)
+            } finally {
+                building.set(false)
             }
-
-            override fun onFinished() {
-                if (error != null) {
-                    onError?.invoke(error!!)
-                } else {
-                    onDone?.invoke(summary)
-                }
-            }
         }
-        ProgressManager.getInstance().run(task)
     }
 
-    fun resetToDefault() {
+    private fun buildIndex(): DictionaryIndex {
+        val entries = store.effectiveEntries(settings.useCustomOnly)
+        return DictionaryIndex(entries)
+    }
+
+    /** Drops the index and rebuilds in the background. */
+    fun invalidate() {
+        store.invalidate()
+        index.set(null)
+        scheduleBuild()
+        notifyChanged()
+    }
+
+    fun entryCount(): Int = index.get()?.size ?: 0
+
+    fun userEntryCount(): Int = store.userCount()
+
+    fun lastImport(): ImportSummary? = store.lastImport()
+
+    /**
+     * Imports parsed entries. Must be called from a background thread.
+     *
+     * @param rejected how many records the parser rejected, so the UI can report them.
+     * @param policy what to do with entries that already exist.
+     */
+    fun importEntries(
+        entries: List<StdEntry>,
+        rejected: Int,
+        policy: ImportPolicy = ImportPolicy.MERGE,
+    ): ImportSummary {
+        val summary = store.import(entries, rejected, System.currentTimeMillis(), policy)
+        index.set(null)
+        scheduleBuild()
+        return summary
+    }
+
+    /** How many of [entries] already exist, so the UI can ask before overwriting anything. */
+    fun conflictCount(entries: List<StdEntry>): Int = store.conflictCount(entries)
+
+    /** The user's own entries, serialized for sharing with a team. */
+    fun exportUserEntries(): String = DictionaryJsonWriter.write(store.userEntries())
+
+    fun hasUserEntries(): Boolean = store.userCount() > 0
+
+    fun resetToBundled() {
         store.reset()
-        index = DictionaryIndex(store.getEffectiveEntries())
-        project.messageBus.syncPublisher(DictionarySettingsListener.TOPIC).onSettingsChanged()
+        invalidate()
     }
 
-    var useCustomOnly: Boolean
-        get() = store.state.useCustomOnly
-        set(value) {
-            store.state.useCustomOnly = value
-            index = DictionaryIndex(store.getEffectiveEntries())
-            project.messageBus.syncPublisher(DictionarySettingsListener.TOPIC).onSettingsChanged()
-        }
+    private fun notifyChanged() {
+        val app = ApplicationManager.getApplication()
+        if (app == null || app.isDisposed) return
+        // Published on a pooled thread; listeners that touch Swing must hop to the EDT themselves.
+        app.messageBus.syncPublisher(EgovDictionaryListener.TOPIC).dictionaryChanged()
+    }
 
-    var completionEnabled: Boolean
-        get() = store.state.completionEnabled
-        set(value) {
-            store.state.completionEnabled = value
-            project.messageBus.syncPublisher(DictionarySettingsListener.TOPIC).onSettingsChanged()
-        }
-
-    var completionCount: Int
-        get() = store.state.completionCount
-        set(value) {
-            store.state.completionCount = value
-            project.messageBus.syncPublisher(DictionarySettingsListener.TOPIC).onSettingsChanged()
-        }
-
-    fun ensureLoaded(): Boolean {
-        if (index == null) {
-            index = DictionaryIndex(store.getEffectiveEntries())
-        }
-        return true
+    companion object {
+        fun getInstance(): DictionaryService = service()
     }
 }

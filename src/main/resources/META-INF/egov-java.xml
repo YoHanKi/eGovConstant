@@ -1,0 +1,15 @@
+<!-- Loaded only when com.intellij.java is present. -->
+<idea-plugin>
+    <extensions defaultExtensionNs="com.github.yohanki.egovconstant">
+        <languageSupport
+                language="JAVA"
+                implementationClass="com.github.yohanki.egovconstant.lang.JavaEgovLanguageSupport"/>
+    </extensions>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <completion.contributor
+                language="JAVA"
+                implementationClass="com.github.yohanki.egovconstant.completion.EgovCompletionContributor"/>
+
+    </extensions>
+</idea-plugin>

@@ -1,104 +1,159 @@
 package com.github.yohanki.egovconstant.completion
 
+import com.github.yohanki.egovconstant.data.EgovSettings
+import com.github.yohanki.egovconstant.data.StdEntry
 import com.github.yohanki.egovconstant.index.DictionaryIndex
-import com.github.yohanki.egovconstant.naming.NameGenerator
+import com.github.yohanki.egovconstant.lang.EgovLanguageSupport
+import com.github.yohanki.egovconstant.naming.NameStyle
+import com.github.yohanki.egovconstant.naming.NameSuggestions
 import com.github.yohanki.egovconstant.service.DictionaryService
-import com.intellij.codeInsight.completion.*
+import com.github.yohanki.egovconstant.ui.EgovIcons
+import com.github.yohanki.egovconstant.ui.EgovPresentation
+import com.intellij.codeInsight.completion.CompletionContributor
+import com.intellij.codeInsight.completion.CompletionParameters
+import com.intellij.codeInsight.completion.CompletionResultSet
+import com.intellij.codeInsight.completion.CompletionType
+import com.intellij.codeInsight.completion.InsertionContext
+import com.intellij.codeInsight.completion.PrioritizedLookupElement
+import com.intellij.codeInsight.lookup.LookupElement
 import com.intellij.codeInsight.lookup.LookupElementBuilder
-import com.intellij.openapi.components.service
-import com.intellij.openapi.util.IconLoader
-import com.intellij.patterns.PsiJavaPatterns
-import com.intellij.psi.PsiIdentifier
-import com.intellij.psi.PsiParameter
-import com.intellij.psi.PsiVariable
-import org.jetbrains.kotlin.psi.KtParameter
-import org.jetbrains.kotlin.psi.KtProperty
+import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.progress.ProgressManager
 
+/**
+ * Suggests standard names while a variable is being declared.
+ *
+ * Registered per language from the optional descriptors, and delegates the "is this a declaration"
+ * question to [EgovLanguageSupport] so the core carries no language PSI.
+ */
 class EgovCompletionContributor : CompletionContributor() {
-    private val eIcon by lazy {
-        try {
-            IconLoader.getIcon("/icons/egov_e.svg", EgovCompletionContributor::class.java)
-        } catch (e: Exception) {
-            null
-        }
-    }
 
     override fun fillCompletionVariants(parameters: CompletionParameters, result: CompletionResultSet) {
+        // Only basic completion. Smart completion (Ctrl+Shift+Space) is asking for expressions of a
+        // known type, and injecting name suggestions there was pure noise.
+        if (parameters.completionType != CompletionType.BASIC) return
+
+        val settings = EgovSettings.getInstance()
+        if (!settings.completionEnabled) return
+
         val position = parameters.position
-        val language = position.language.id.lowercase()
+        val support = EgovLanguageSupport.forElement(position) ?: return
 
-        val isVariableLocation = when (language) {
-            "java" -> JavaCheck.isVariableLocation(position)
-            "kotlin" -> KotlinCheck.isVariableLocation(position)
-            else -> false
+        val isDeclaration = try {
+            support.isDeclarationName(position)
+        } catch (e: ProcessCanceledException) {
+            // Rethrowing is mandatory. The previous `catch (e: Throwable) { false }` swallowed it, which
+            // breaks platform cancellation and fills the log with "PCE must be rethrown".
+            throw e
+        } catch (e: Throwable) {
+            false
+        }
+        if (!isDeclaration) return
+
+        val service = DictionaryService.getInstance()
+        val index = service.indexIfReady()
+        if (index == null) {
+            // The dictionary is still loading on a background thread. Ask to be re-invoked rather than
+            // building the index here -- doing that on this thread is what used to freeze the IDE.
+            result.restartCompletionOnAnyPrefixChange()
+            return
         }
 
-        if (!isVariableLocation) return
+        val style = support.preferredStyle ?: settings.defaultStyle
+        val prefix = result.prefixMatcher.prefix
+        val limit = settings.completionCount
 
-        val project = parameters.editor.project ?: return
-        val service = project.service<DictionaryService>()
-        if (!service.completionEnabled) return
-
-        val fullPrefix = result.prefixMatcher.prefix
-        if (fullPrefix.isEmpty()) return
-
-        val idx = service.getIndex() ?: return
-
-        val maxCount = service.completionCount
-        val lastUpperIdx = fullPrefix.indexOfLast { it.isUpperCase() }
-        val list = if (lastUpperIdx == -1) {
-            idx.search(DictionaryIndex.Query(text = fullPrefix), limit = maxCount)
+        val suggestions = if (prefix.isEmpty()) {
+            recentSuggestions(index, style, limit)
         } else {
-            val maxCountHalf = maxCount / 2
-            val searchPrefix = fullPrefix.substring(lastUpperIdx)
-            val listHalf = idx.search(DictionaryIndex.Query(text = searchPrefix), limit = maxCountHalf)
-            listHalf + idx.search(DictionaryIndex.Query(text = fullPrefix), limit = maxCount - listHalf.size)
+            CompletionSearchStrategy.suggest(index, prefix, style, limit) {
+                ProgressManager.checkCanceled()
+            }
         }
 
-        for (r in list) {
-            val entry = r.entry
-            val base = entry.enAbbr ?: entry.enName ?: entry.koName
-            val camel = NameGenerator.fromAbbreviation(base).camel
-
-            val insertString = if (lastUpperIdx == -1) camel else
-                fullPrefix.substring(0, lastUpperIdx) + camel.substring(lastUpperIdx)
-
-            val lookupElement = LookupElementBuilder.create(insertString)
-                .let { if (eIcon != null) it.withIcon(eIcon) else it }
-                .withPresentableText(camel)
-                .withTailText(" (${entry.koName})", true)
-                .withTypeText(entry.type.name, true)
-                .withLookupString(camel)
-                .withLookupString(entry.koName)
-
-            result.addElement(PrioritizedLookupElement.withPriority(lookupElement, 1000.0 + r.score.toDouble()))
+        for (suggestion in suggestions) {
+            result.addElement(toLookupElement(suggestion, settings))
         }
     }
 
-    private object JavaCheck {
-        fun isVariableLocation(position: com.intellij.psi.PsiElement): Boolean {
-            return try {
-                PsiJavaPatterns.psiElement(PsiIdentifier::class.java)
-                    .withParent(PsiJavaPatterns.psiElement(PsiVariable::class.java))
-                    .accepts(position) ||
-                        PsiJavaPatterns.psiElement(PsiIdentifier::class.java)
-                            .withParent(PsiJavaPatterns.psiElement(PsiParameter::class.java))
-                            .accepts(position)
-            } catch (e: Throwable) {
-                false
-            }
+    /**
+     * With no prefix typed there is nothing to rank on, so offer what the user reached for recently.
+     *
+     * 1.6.2 made suggestions appear immediately after `val ` with an empty prefix; against 7,200 entries
+     * and no query, that produced an arbitrary list. Recency is real signal.
+     */
+    private fun recentSuggestions(
+        index: DictionaryIndex,
+        style: NameStyle,
+        limit: Int,
+    ): List<CompletionSearchStrategy.Suggestion> {
+        val recent = EgovSettings.getInstance().recentlyUsed()
+        if (recent.isEmpty()) return emptyList()
+        // Resolved by key so this stays O(recent) rather than ranking the whole dictionary.
+        return index.resolveAll(recent.take(limit)).mapIndexedNotNull { position, entry ->
+            val text = NameSuggestions.textFor(entry, style) ?: return@mapIndexedNotNull null
+            CompletionSearchStrategy.Suggestion(
+                ranked = DictionaryIndex.Ranked(entry, limit - position),
+                mode = CompletionSearchStrategy.Mode.REPLACE,
+                insertText = text,
+            )
         }
     }
 
-    private object KotlinCheck {
-        fun isVariableLocation(position: com.intellij.psi.PsiElement): Boolean {
-            return try {
-                val parent = position.parent
-                (parent is KtProperty && parent.nameIdentifier == position) ||
-                        (parent is KtParameter && parent.nameIdentifier == position)
-            } catch (e: Throwable) {
-                false
+    private fun toLookupElement(
+        suggestion: CompletionSearchStrategy.Suggestion,
+        settings: EgovSettings,
+    ): LookupElement {
+        val entry = suggestion.ranked.entry
+        val insertText = suggestion.insertText
+
+        val builder = LookupElementBuilder.create(entry.stableKey, insertText)
+            .withIcon(EgovIcons.Entry)
+            // Presentable text must equal what gets inserted. It used to show `suggestion` while
+            // inserting the prefix-preserved form, so the popup advertised `apiNm` and typed `userm`.
+            .withPresentableText(insertText)
+            .withTailText("  ${entry.koName}", true)
+            .withTypeText(EgovPresentation.dataType(entry) ?: entry.enName, true)
+            .withLookupStrings(lookupStrings(entry, insertText))
+            .withInsertHandler { context: InsertionContext, _ ->
+                EgovSettings.getInstance().noteUsed(entry.stableKey)
+                context.commitDocument()
             }
-        }
+
+        return PrioritizedLookupElement.withPriority(builder, priorityOf(suggestion.ranked, settings))
+    }
+
+    /**
+     * Strings the IDE's prefix matcher may match against.
+     *
+     * The inserted text must be first: it is the one guaranteed to start with what the user typed. The
+     * abbreviation and Korean name let the same entry be reached by typing `USER_` or 한글.
+     */
+    private fun lookupStrings(entry: StdEntry, insertText: String): List<String> {
+        val variants = NameSuggestions.variantsFor(entry)
+        return (
+            listOf(insertText) +
+                listOfNotNull(variants?.camel, variants?.pascal, variants?.snake, variants?.constant) +
+                listOfNotNull(entry.enAbbr, entry.koName)
+            ).filter { it.isNotBlank() }.distinct()
+    }
+
+    /**
+     * Priority relative to the IDE's own proposals.
+     *
+     * 1.6.2 set this to `1000 + rawScore`, and the raw score reached several thousand, so dictionary
+     * entries sat thousands of points above the platform's variable and field proposals, which occupy
+     * roughly 0-100. A term from the dictionary therefore always outranked a variable that actually
+     * existed in scope, and Enter would take it. The offset is now bounded and, by default, negative.
+     */
+    private fun priorityOf(hit: DictionaryIndex.Ranked, settings: EgovSettings): Double {
+        val normalized = (hit.score / 10_000.0).coerceIn(0.0, 2.0)
+        val base = if (settings.boostAboveIdeSuggestions) ABOVE_IDE_BASE else BELOW_IDE_BASE
+        return base + normalized
+    }
+
+    private companion object {
+        private const val ABOVE_IDE_BASE = 100.0
+        private const val BELOW_IDE_BASE = -100.0
     }
 }

@@ -1,0 +1,19 @@
+<!--
+  Marketplace / plugin manager logo, light theme.
+
+  The repository previously shipped no pluginIcon at all, so the plugin was listed with the generic
+  placeholder. One vector file covers every size the Marketplace renders (40, 80, 128).
+
+  Same "bowl plus crossbar plus caret" geometry as the 13px and 16px icons, scaled to r=9 with a 3px
+  stroke, so all three sizes read as one family. Flat fill, no gradient or shadow: both disappear at
+  40px and look dirty on a dark listing background.
+
+  White on #1B57AE is 6.95:1. Deliberately not derived from the Republic of Korea government emblem -
+  an unofficial plugin should not present itself as officially endorsed.
+-->
+<svg width="40" height="40" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect x="1" y="1" width="38" height="38" rx="9" fill="#1B57AE"/>
+  <path d="M7 21H25A9 9 0 1 0 22.36 27.36"
+        stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M26.5 30H33" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"/>
+</svg>
