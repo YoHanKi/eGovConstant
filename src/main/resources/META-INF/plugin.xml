@@ -73,6 +73,15 @@
         <postStartupActivity
                 implementation="com.github.yohanki.egovconstant.data.EgovLegacyMigrationActivity"/>
 
+        <!--
+          Stops the spell checker underlining standard abbreviations.
+
+          A name built from this dictionary is never an English word - userNm, regYmd, bplcSeCd - so
+          following the standard otherwise means a wavy line under every name the plugin suggests.
+        -->
+        <spellchecker.dictionary.checker
+                implementation="com.github.yohanki.egovconstant.spellcheck.EgovDictionaryChecker"/>
+
         <!-- Lets external tooling query the dictionary over the IDE's built-in server. -->
         <httpRequestHandler
                 implementation="com.github.yohanki.egovconstant.http.EgovDictionaryRestService"/>

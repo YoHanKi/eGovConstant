@@ -9,15 +9,33 @@ import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.service
 import java.util.concurrent.atomic.AtomicReference
 
+/**
+ * What to do about an incoming entry that already exists.
+ *
+ * Asked before importing rather than assumed, because both readings are legitimate: a shared team
+ * dictionary is usually meant to win, while a personal one usually is not.
+ */
+enum class ImportPolicy {
+    /** Keep values already present, fill blanks from the import, union collections. The safe default. */
+    MERGE,
+
+    /** Let the imported values win, still unioning collections so nothing is lost outright. */
+    OVERWRITE,
+
+    /** Leave existing entries untouched and import only the genuinely new ones. */
+    SKIP,
+}
+
 /** Counts describing what an import did. */
 data class ImportSummary(
     val importedAt: Long,
     val added: Int = 0,
     val merged: Int = 0,
     val unchanged: Int = 0,
+    val skipped: Int = 0,
     val rejected: Int = 0,
 ) {
-    val total: Int get() = added + merged + unchanged + rejected
+    val total: Int get() = added + merged + unchanged + skipped + rejected
 }
 
 class ImportSummaryState() {
@@ -25,6 +43,7 @@ class ImportSummaryState() {
     @JvmField var added: Int = 0
     @JvmField var merged: Int = 0
     @JvmField var unchanged: Int = 0
+    @JvmField var skipped: Int = 0
     @JvmField var rejected: Int = 0
 
     constructor(summary: ImportSummary) : this() {
@@ -32,10 +51,11 @@ class ImportSummaryState() {
         added = summary.added
         merged = summary.merged
         unchanged = summary.unchanged
+        skipped = summary.skipped
         rejected = summary.rejected
     }
 
-    fun toSummary() = ImportSummary(importedAt, added, merged, unchanged, rejected)
+    fun toSummary() = ImportSummary(importedAt, added, merged, unchanged, skipped, rejected)
 }
 
 /**
@@ -57,7 +77,7 @@ class ImportSummaryState() {
 )
 class EgovDictionaryStore : PersistentStateComponent<EgovDictionaryStore.DictionaryState> {
 
-    class DictionaryState() {
+    class DictionaryState {
         @JvmField var userEntries: MutableList<StdEntryState> = mutableListOf()
         @JvmField var lastImport: ImportSummaryState? = null
     }
@@ -86,9 +106,6 @@ class EgovDictionaryStore : PersistentStateComponent<EgovDictionaryStore.Diction
     override fun noStateLoaded() {
         effective.set(null)
     }
-
-    /** Number of bundled entries. Triggers bundled loading; call off the EDT. */
-    fun bundledCount(): Int = bundled.size
 
     fun userCount(): Int = myState.userEntries.size
 
@@ -128,14 +145,34 @@ class EgovDictionaryStore : PersistentStateComponent<EgovDictionaryStore.Diction
     }
 
     /**
-     * Imports [incoming], merging into anything already present.
+     * How many of [incoming] already exist, so the UI can ask what to do before anything is written.
+     */
+    fun conflictCount(incoming: List<StdEntry>): Int {
+        if (incoming.isEmpty()) return 0
+        val existing = HashSet<String>(myState.userEntries.size * 2)
+        myState.userEntries.forEach { existing += it.toEntry().stableKey }
+        bundled.forEach { existing += it.stableKey }
+        return incoming.count { it.stableKey in existing }
+    }
+
+    /** The entries the user imported, for export. */
+    fun userEntries(): List<StdEntry> = myState.userEntries.map { it.toEntry() }
+
+    /**
+     * Imports [incoming] according to [policy].
      *
      * @param rejected count of records the parser could not use, carried through for reporting.
      */
-    fun import(incoming: List<StdEntry>, rejected: Int, now: Long): ImportSummary {
+    fun import(
+        incoming: List<StdEntry>,
+        rejected: Int,
+        now: Long,
+        policy: ImportPolicy = ImportPolicy.MERGE,
+    ): ImportSummary {
         var added = 0
         var merged = 0
         var unchanged = 0
+        var skipped = 0
 
         val byKey = LinkedHashMap<String, StdEntryState>(myState.userEntries.size + incoming.size)
         for (state in myState.userEntries) {
@@ -156,7 +193,16 @@ class EgovDictionaryStore : PersistentStateComponent<EgovDictionaryStore.Diction
                 continue
             }
 
-            val combined = merge(baseline, entry)
+            if (policy == ImportPolicy.SKIP) {
+                skipped++
+                continue
+            }
+
+            // OVERWRITE reverses the argument order: whichever side is first wins each populated field.
+            val combined = when (policy) {
+                ImportPolicy.OVERWRITE -> merge(entry, baseline)
+                else -> merge(baseline, entry)
+            }
             if (combined == baseline) {
                 unchanged++
             } else {
@@ -172,7 +218,7 @@ class EgovDictionaryStore : PersistentStateComponent<EgovDictionaryStore.Diction
         }
 
         myState.userEntries = byKey.values.toMutableList()
-        val summary = ImportSummary(now, added, merged, unchanged, rejected)
+        val summary = ImportSummary(now, added, merged, unchanged, skipped, rejected)
         myState.lastImport = ImportSummaryState(summary)
         effective.set(null)
         return summary

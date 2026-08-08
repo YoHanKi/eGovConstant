@@ -56,12 +56,10 @@ object Hangul {
 
     fun isSyllable(c: Char): Boolean = c.code in SYLLABLE_FIRST..SYLLABLE_LAST
 
-    fun isCompatJamo(c: Char): Boolean = c.code in COMPAT_JAMO_FIRST..COMPAT_JAMO_LAST
+    private fun isCompatJamo(c: Char): Boolean = c.code in COMPAT_JAMO_FIRST..COMPAT_JAMO_LAST
 
     /** True when [c] is a consonant that can legally begin a syllable. */
-    fun isChoseongJamo(c: Char): Boolean = c.code in CHOSEONG_SET
-
-    fun isHangul(c: Char): Boolean = isSyllable(c) || isCompatJamo(c)
+    private fun isChoseongJamo(c: Char): Boolean = c.code in CHOSEONG_SET
 
     /**
      * The leading consonant of [c] as a compatibility jamo.
@@ -69,7 +67,7 @@ object Hangul {
      * Returns [c] unchanged when it is already a bare jamo or is not Hangul at all, so mixed Latin
      * and Korean input can be folded in a single pass.
      */
-    fun choseongOf(c: Char): Char = when {
+    private fun choseongOf(c: Char): Char = when {
         isSyllable(c) -> CHOSEONG_CODES[(c.code - SYLLABLE_FIRST) / CHOSEONG_SPAN].toChar()
         else -> c
     }
@@ -105,7 +103,4 @@ object Hangul {
         }
         return sawJamo
     }
-
-    /** True when [text] contains any Hangul at all. */
-    fun containsHangul(text: String): Boolean = text.any { isHangul(it) }
 }

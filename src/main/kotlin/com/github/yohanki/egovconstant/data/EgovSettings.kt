@@ -56,11 +56,43 @@ class EgovSettings : SimplePersistentStateComponent<EgovSettings.EgovState>(Egov
         /** Remember search input across sessions in the tool window. */
         var rememberSearchHistory: Boolean by property(true)
 
+        /**
+         * Treat standard abbreviations as correctly spelled.
+         *
+         * On by default: a name taken from this dictionary is never an English word, so without it every
+         * suggestion the plugin makes arrives underlined as a typo. Off for anyone who would rather the
+         * spell checker stay strict.
+         */
+        var spellcheckerEnabled: Boolean by property(true)
+
         /** Stable keys of starred entries, most recently added last. */
         var favorites: MutableList<String> by list()
 
-        /** Stable keys of recently inserted entries, used as a small ranking boost. */
+        /** Stable keys of recently inserted entries, most recent first. */
         var recentlyUsed: MutableList<String> by list()
+
+        // Mutating a list in place does not mark the component modified, so each of these has to say so.
+        // They live on the state because `incrementModificationCount` is protected -- its public sibling
+        // is marked @ApiStatus.Internal and is not ours to call.
+
+        fun toggleFavorite(stableKey: String): Boolean {
+            val added = if (favorites.remove(stableKey)) false else favorites.add(stableKey)
+            incrementModificationCount()
+            return added
+        }
+
+        fun noteUsed(stableKey: String, limit: Int) {
+            recentlyUsed.remove(stableKey)
+            recentlyUsed.add(0, stableKey)
+            while (recentlyUsed.size > limit) recentlyUsed.removeAt(recentlyUsed.size - 1)
+            incrementModificationCount()
+        }
+
+        fun clearRecentlyUsed() {
+            if (recentlyUsed.isEmpty()) return
+            recentlyUsed.clear()
+            incrementModificationCount()
+        }
     }
 
     var useCustomOnly: Boolean
@@ -87,35 +119,23 @@ class EgovSettings : SimplePersistentStateComponent<EgovSettings.EgovState>(Egov
         get() = state.rememberSearchHistory
         set(value) { state.rememberSearchHistory = value }
 
+    var spellcheckerEnabled: Boolean
+        get() = state.spellcheckerEnabled
+        set(value) { state.spellcheckerEnabled = value }
+
     fun isFavorite(stableKey: String): Boolean = stableKey in state.favorites
 
-    fun toggleFavorite(stableKey: String): Boolean {
-        val added = if (state.favorites.remove(stableKey)) false else {
-            state.favorites.add(stableKey)
-            true
-        }
-        state.intIncrementModificationCount()
-        return added
-    }
+    /** @return true when the entry was starred, false when it was unstarred. */
+    fun toggleFavorite(stableKey: String): Boolean = state.toggleFavorite(stableKey)
 
     fun favorites(): List<String> = state.favorites.toList()
 
     /** Records a use, newest first, so the ranking boost reflects recent behaviour. */
-    fun noteUsed(stableKey: String) {
-        with(state.recentlyUsed) {
-            remove(stableKey)
-            add(0, stableKey)
-            while (size > RECENT_LIMIT) removeAt(size - 1)
-        }
-        state.intIncrementModificationCount()
-    }
+    fun noteUsed(stableKey: String) = state.noteUsed(stableKey, RECENT_LIMIT)
 
     fun recentlyUsed(): List<String> = state.recentlyUsed.toList()
 
-    fun clearRecentlyUsed() {
-        state.recentlyUsed.clear()
-        state.intIncrementModificationCount()
-    }
+    fun clearRecentlyUsed() = state.clearRecentlyUsed()
 
     companion object {
         const val DEFAULT_COMPLETION_COUNT = 20

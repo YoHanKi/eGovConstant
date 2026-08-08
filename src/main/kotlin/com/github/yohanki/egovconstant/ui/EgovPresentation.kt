@@ -9,8 +9,9 @@ import com.github.yohanki.egovconstant.naming.NameStyle
 /**
  * Turns model values into text for the UI.
  *
- * Enum constants used to be printed raw: the type filter listed `TERM`/`WORD`/`DOMAIN`, result rows were
- * prefixed `[TERM]`, and the detail pane showed `Source: XLSX` -- a value that only exists because the
+ * Enum constants used to be printed raw: the type filter listed TERM, WORD and DOMAIN, result rows were
+ * prefixed with the same names in square brackets, and the detail pane showed `Source: XLSX` -- a value
+ * that only exists because the
  * bundled data was produced by a spreadsheet importer deleted in 1.4.1, and which every one of the 7,200
  * bundled records carried. None of that is meaningful to a user.
  */
@@ -49,7 +50,4 @@ object EgovPresentation {
         val length = entry.dataLength ?: return base
         return "$base($length)"
     }
-
-    /** Secondary line for a result row: the English name if there is one, else the domain. */
-    fun secondaryText(entry: StdEntry): String? = entry.enName ?: entry.domainName
 }

@@ -17,8 +17,9 @@ import javax.swing.JList
  * selection fill and measured 1.14:1 contrast.
  *
  * Ordering puts the generated identifier ahead of the Korean term on purpose. The identifier is what gets
- * inserted, and the old row never showed it: it rendered `[TERM] 1회섭취참고량명 (RAFOS_NM)` while inserting
- * `rafosNm`, so the user could not see what they were about to get.
+ * inserted, and the old row never showed it: it rendered the raw type name, the Korean term and the
+ * abbreviation - 1회섭취참고량명 (RAFOS_NM) - while inserting `rafosNm`, so the user could not see what they
+ * were about to get.
  */
 class EgovResultRenderer(
     private val styleProvider: () -> NameStyle,

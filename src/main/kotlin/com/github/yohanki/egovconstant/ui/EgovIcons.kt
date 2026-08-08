@@ -17,10 +17,6 @@ import javax.swing.Icon
  */
 object EgovIcons {
 
-    /** 13x13, for the tool window stripe. */
-    @JvmField
-    val ToolWindow: Icon = load("/icons/egovToolWindow.svg")
-
     /** 16x16, for lookup elements and toolbar actions. */
     @JvmField
     val Entry: Icon = load("/icons/egovAction.svg")

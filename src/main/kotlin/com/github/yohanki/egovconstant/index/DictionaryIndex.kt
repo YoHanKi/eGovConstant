@@ -151,6 +151,18 @@ class DictionaryIndex(entries: List<StdEntry>) {
 
     fun findByStableKey(key: String): StdEntry? = byStableKey[key]
 
+    /**
+     * True when [word] is a subtoken of some standard abbreviation or English name.
+     *
+     * Backs the spell-checker integration. The IDE splits an identifier into words before checking it, so
+     * `userNm` is offered here as `user` and `nm` -- which is exactly the granularity [tokenPostings] is
+     * keyed on, roughly 3,000 entries. A plain map lookup, safe to call from a highlighting pass.
+     */
+    fun isKnownWord(word: String): Boolean {
+        if (word.length < MIN_SPELLCHECK_WORD) return false
+        return tokenPostings.containsKey(word.lowercase())
+    }
+
     /** Resolves [keys] to entries, preserving the order given and skipping ones no longer present. */
     fun resolveAll(keys: List<String>): List<StdEntry> = keys.mapNotNull(byStableKey::get)
 
@@ -211,9 +223,8 @@ class DictionaryIndex(entries: List<StdEntry>) {
         if (ids.isEmpty()) return emptyList()
 
         val scored = ArrayList<Ranked>(min(ids.size, 4096))
-        var examined = 0
-        for (id in ids) {
-            if (++examined % CANCELLATION_STRIDE == 0) checkCanceled()
+        for ((examined, id) in ids.withIndex()) {
+            if (examined % CANCELLATION_STRIDE == 0) checkCanceled()
             val doc = docs[id]
             if (!matchesFilters(doc.entry, q)) continue
             if (ctx == null) {
@@ -610,6 +621,14 @@ class DictionaryIndex(entries: List<StdEntry>) {
 
         private const val SPARSE_CANDIDATE_THRESHOLD = 24
         private const val CANCELLATION_STRIDE = 512
+
+        /**
+         * Below this length a token is not treated as a real word for spell-checking.
+         *
+         * The abbreviation vocabulary contains single letters, and accepting those would suppress genuine
+         * typos across the whole project for no benefit.
+         */
+        private const val MIN_SPELLCHECK_WORD = 2
 
         /** Lowercases and drops separators so `USER_ID`, `user id` and `userid` unify. */
         fun normalize(s: String): String {

@@ -84,6 +84,14 @@ class EgovConfigurable(private val project: Project) : BoundSearchableConfigurab
             }.enabledIf(enabled.selected)
         }
 
+        group(EgovBundle.message("settings.group.editor")) {
+            row {
+                checkBox(EgovBundle.message("settings.spellchecker"))
+                    .bindSelected(settings::spellcheckerEnabled)
+                    .comment(EgovBundle.message("settings.spellchecker.comment"))
+            }
+        }
+
         group(EgovBundle.message("settings.group.search")) {
             row {
                 checkBox(EgovBundle.message("settings.rememberHistory"))

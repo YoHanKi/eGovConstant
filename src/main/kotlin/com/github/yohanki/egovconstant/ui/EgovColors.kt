@@ -41,12 +41,6 @@ object EgovColors {
         EntryType.DOMAIN -> DOMAIN_FG
     }
 
-    fun chipBackground(type: EntryType): JBColor = when (type) {
-        EntryType.TERM -> TERM_BG
-        EntryType.WORD -> WORD_BG
-        EntryType.DOMAIN -> DOMAIN_BG
-    }
-
     /**
      * Highlight behind the matched part of a result.
      *
@@ -59,10 +53,6 @@ object EgovColors {
     private val TERM_FG = JBColor(Color(0x1F5FBF), Color(0x8FBCF5))
     private val WORD_FG = JBColor(Color(0x2E6B3A), Color(0x89CE93))
     private val DOMAIN_FG = JBColor(Color(0x8A4B00), Color(0xE9B569))
-
-    private val TERM_BG = JBColor(Color(0xE7F0FC), Color(0x233448))
-    private val WORD_BG = JBColor(Color(0xE6F3E8), Color(0x26382A))
-    private val DOMAIN_BG = JBColor(Color(0xFBEEDC), Color(0x3D3223))
 }
 
 /**
@@ -77,8 +67,6 @@ object EgovColors {
 object EgovSpacing {
     val TINY: Int get() = JBUI.scale(4)
     val SMALL: Int get() = JBUI.scale(8)
-    val MEDIUM: Int get() = JBUI.scale(12)
-    val LARGE: Int get() = JBUI.scale(16)
 
     /** Result row height; tracks the platform's own list metric so rows line up with other tool windows. */
     val ROW_HEIGHT: Int get() = JBUI.CurrentTheme.List.rowHeight()

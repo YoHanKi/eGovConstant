@@ -33,7 +33,8 @@ interface EgovLanguageSupport {
     val preferredStyle: NameStyle? get() = null
 
     companion object {
-        const val EP_NAME = "com.github.yohanki.egovconstant.languageSupport"
+        /** Must match the extension point declared in plugin.xml. */
+        private const val EP_NAME = "com.github.yohanki.egovconstant.languageSupport"
 
         private val EP = LanguageExtension<EgovLanguageSupport>(EP_NAME)
 

@@ -1,7 +1,9 @@
 package com.github.yohanki.egovconstant.service
 
+import com.github.yohanki.egovconstant.data.DictionaryJsonWriter
 import com.github.yohanki.egovconstant.data.EgovDictionaryStore
 import com.github.yohanki.egovconstant.data.EgovSettings
+import com.github.yohanki.egovconstant.data.ImportPolicy
 import com.github.yohanki.egovconstant.data.ImportSummary
 import com.github.yohanki.egovconstant.data.StdEntry
 import com.github.yohanki.egovconstant.index.DictionaryIndex
@@ -97,7 +99,7 @@ class DictionaryService {
         return idx.search(query, limit) { ProgressManager.checkCanceled() }
     }
 
-    fun scheduleBuild() {
+    private fun scheduleBuild() {
         if (!building.compareAndSet(false, true)) return
         AppExecutorUtil.getAppExecutorService().execute {
             try {
@@ -138,13 +140,26 @@ class DictionaryService {
      * Imports parsed entries. Must be called from a background thread.
      *
      * @param rejected how many records the parser rejected, so the UI can report them.
+     * @param policy what to do with entries that already exist.
      */
-    fun importEntries(entries: List<StdEntry>, rejected: Int): ImportSummary {
-        val summary = store.import(entries, rejected, System.currentTimeMillis())
+    fun importEntries(
+        entries: List<StdEntry>,
+        rejected: Int,
+        policy: ImportPolicy = ImportPolicy.MERGE,
+    ): ImportSummary {
+        val summary = store.import(entries, rejected, System.currentTimeMillis(), policy)
         index.set(null)
         scheduleBuild()
         return summary
     }
+
+    /** How many of [entries] already exist, so the UI can ask before overwriting anything. */
+    fun conflictCount(entries: List<StdEntry>): Int = store.conflictCount(entries)
+
+    /** The user's own entries, serialized for sharing with a team. */
+    fun exportUserEntries(): String = DictionaryJsonWriter.write(store.userEntries())
+
+    fun hasUserEntries(): Boolean = store.userCount() > 0
 
     fun resetToBundled() {
         store.reset()

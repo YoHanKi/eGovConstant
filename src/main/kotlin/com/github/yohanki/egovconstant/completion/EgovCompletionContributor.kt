@@ -18,6 +18,7 @@ import com.intellij.codeInsight.completion.PrioritizedLookupElement
 import com.intellij.codeInsight.lookup.LookupElement
 import com.intellij.codeInsight.lookup.LookupElementBuilder
 import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.progress.ProgressManager
 
 /**
  * Suggests standard names while a variable is being declared.
@@ -62,37 +63,17 @@ class EgovCompletionContributor : CompletionContributor() {
         val prefix = result.prefixMatcher.prefix
         val limit = settings.completionCount
 
-        val ranked = if (prefix.isEmpty()) recentSuggestions(index, limit) else search(index, prefix, limit)
-        if (ranked.isEmpty()) return
-
-        val seen = HashSet<String>(ranked.size)
-        for (hit in ranked) {
-            val element = toLookupElement(hit, prefix, style, settings) ?: continue
-            // The two-pass search below can return the same entry twice; without this the popup showed
-            // duplicate rows that were identical in every visible respect.
-            if (!seen.add(hit.entry.stableKey)) continue
-            result.addElement(element)
+        val suggestions = if (prefix.isEmpty()) {
+            recentSuggestions(index, style, limit)
+        } else {
+            CompletionSearchStrategy.suggest(index, prefix, style, limit) {
+                ProgressManager.checkCanceled()
+            }
         }
-    }
 
-    /**
-     * Searches the dictionary, additionally matching the tail after the last capital.
-     *
-     * Typing `userAccountN` should find entries for the trailing `N`, not just for the whole string.
-     */
-    private fun search(
-        index: DictionaryIndex,
-        prefix: String,
-        limit: Int,
-    ): List<DictionaryIndex.Ranked> {
-        val boundary = prefix.indexOfLast { it.isUpperCase() }
-        val whole = index.search(DictionaryIndex.Query(text = prefix), limit)
-        if (boundary <= 0) return whole
-
-        val tail = prefix.substring(boundary)
-        val tailHits = index.search(DictionaryIndex.Query(text = tail), limit)
-        // Tail matches are the more specific intent, so they lead. De-duplication happens at insertion.
-        return tailHits + whole
+        for (suggestion in suggestions) {
+            result.addElement(toLookupElement(suggestion, settings))
+        }
     }
 
     /**
@@ -101,24 +82,30 @@ class EgovCompletionContributor : CompletionContributor() {
      * 1.6.2 made suggestions appear immediately after `val ` with an empty prefix; against 7,200 entries
      * and no query, that produced an arbitrary list. Recency is real signal.
      */
-    private fun recentSuggestions(index: DictionaryIndex, limit: Int): List<DictionaryIndex.Ranked> {
+    private fun recentSuggestions(
+        index: DictionaryIndex,
+        style: NameStyle,
+        limit: Int,
+    ): List<CompletionSearchStrategy.Suggestion> {
         val recent = EgovSettings.getInstance().recentlyUsed()
         if (recent.isEmpty()) return emptyList()
         // Resolved by key so this stays O(recent) rather than ranking the whole dictionary.
-        return index.resolveAll(recent.take(limit))
-            .mapIndexed { position, entry -> DictionaryIndex.Ranked(entry, limit - position) }
+        return index.resolveAll(recent.take(limit)).mapIndexedNotNull { position, entry ->
+            val text = NameSuggestions.textFor(entry, style) ?: return@mapIndexedNotNull null
+            CompletionSearchStrategy.Suggestion(
+                ranked = DictionaryIndex.Ranked(entry, limit - position),
+                mode = CompletionSearchStrategy.Mode.REPLACE,
+                insertText = text,
+            )
+        }
     }
 
     private fun toLookupElement(
-        hit: DictionaryIndex.Ranked,
-        prefix: String,
-        style: NameStyle,
+        suggestion: CompletionSearchStrategy.Suggestion,
         settings: EgovSettings,
-    ): LookupElement? {
-        val entry = hit.entry
-        val variants = NameSuggestions.variantsFor(entry) ?: return null
-        val suggestion = variants.forStyle(style)
-        val insertText = NameSuggestions.applyToPrefix(prefix, suggestion)
+    ): LookupElement {
+        val entry = suggestion.ranked.entry
+        val insertText = suggestion.insertText
 
         val builder = LookupElementBuilder.create(entry.stableKey, insertText)
             .withIcon(EgovIcons.Entry)
@@ -127,17 +114,29 @@ class EgovCompletionContributor : CompletionContributor() {
             .withPresentableText(insertText)
             .withTailText("  ${entry.koName}", true)
             .withTypeText(EgovPresentation.dataType(entry) ?: entry.enName, true)
-            .withLookupStrings(lookupStrings(entry, variants.camel, variants.pascal, variants.snake))
+            .withLookupStrings(lookupStrings(entry, insertText))
             .withInsertHandler { context: InsertionContext, _ ->
                 EgovSettings.getInstance().noteUsed(entry.stableKey)
                 context.commitDocument()
             }
 
-        return PrioritizedLookupElement.withPriority(builder, priorityOf(hit, settings))
+        return PrioritizedLookupElement.withPriority(builder, priorityOf(suggestion.ranked, settings))
     }
 
-    private fun lookupStrings(entry: StdEntry, vararg names: String): List<String> =
-        (names.toList() + listOfNotNull(entry.enAbbr, entry.koName)).filter { it.isNotBlank() }.distinct()
+    /**
+     * Strings the IDE's prefix matcher may match against.
+     *
+     * The inserted text must be first: it is the one guaranteed to start with what the user typed. The
+     * abbreviation and Korean name let the same entry be reached by typing `USER_` or 한글.
+     */
+    private fun lookupStrings(entry: StdEntry, insertText: String): List<String> {
+        val variants = NameSuggestions.variantsFor(entry)
+        return (
+            listOf(insertText) +
+                listOfNotNull(variants?.camel, variants?.pascal, variants?.snake, variants?.constant) +
+                listOfNotNull(entry.enAbbr, entry.koName)
+            ).filter { it.isNotBlank() }.distinct()
+    }
 
     /**
      * Priority relative to the IDE's own proposals.

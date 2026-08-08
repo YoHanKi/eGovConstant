@@ -27,7 +27,7 @@ import com.intellij.openapi.startup.ProjectActivity
 class LegacyProjectDictionaryStore : PersistentStateComponent<LegacyProjectDictionaryStore.LegacyState> {
 
     /** Mirrors the 1.x `CanonicalStore.State` shape field for field. */
-    class LegacyState() {
+    class LegacyState {
         @JvmField var userEntries: MutableList<StdEntryState> = mutableListOf()
         @JvmField var useCustomOnly: Boolean = false
         @JvmField var completionEnabled: Boolean = true

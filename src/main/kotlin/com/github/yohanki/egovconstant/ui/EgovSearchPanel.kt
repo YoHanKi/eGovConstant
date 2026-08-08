@@ -17,6 +17,7 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonShortcuts
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.ToggleAction
+import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -123,6 +124,7 @@ class EgovSearchPanel(private val project: Project) : BorderLayoutPanel(), com.i
             add(TypeFilterAction(EntryType.DOMAIN, EgovBundle.message("search.filter.domain")))
             addSeparator()
             add(FavoritesFilterAction())
+            add(ToggleFavoriteAction())
         }
         val toolbar = ActionManager.getInstance()
             .createActionToolbar(TOOLBAR_PLACE, filters, true)
@@ -372,6 +374,13 @@ class EgovSearchPanel(private val project: Project) : BorderLayoutPanel(), com.i
         text: String,
     ) : ToggleAction(text), DumbAware {
 
+        init {
+            // Required for the label to appear at all: an ActionToolbar renders icons, not text, so these
+            // filters otherwise show up as four blank round buttons. Set as a presentation property rather
+            // than by overriding `displayTextInToolbar()`, which is deprecated and marked for removal.
+            templatePresentation.putClientProperty(ActionUtil.SHOW_TEXT_IN_TOOLBAR, true)
+        }
+
         override fun isSelected(e: AnActionEvent): Boolean = !favoritesOnly && typeFilter == type
 
         override fun setSelected(e: AnActionEvent, state: Boolean) {
@@ -380,13 +389,31 @@ class EgovSearchPanel(private val project: Project) : BorderLayoutPanel(), com.i
             scheduleSearch(immediately = true)
         }
 
-        /**
-         * Required for the label to appear at all.
-         *
-         * An `ActionToolbar` renders icons, not text, so these filters showed up as four blank round
-         * buttons -- the label was set but never drawn.
-         */
-        override fun displayTextInToolbar(): Boolean = true
+        override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
+    }
+
+    /** Stars or unstars the selected entry, which is what fills the Starred filter. */
+    private inner class ToggleFavoriteAction : DumbAwareAction(
+        EgovBundle.message("action.favorite.add"),
+        null,
+        AllIcons.Nodes.Favorite,
+    ) {
+        override fun actionPerformed(e: AnActionEvent) {
+            val entry = list.selectedValue?.entry ?: return
+            settings.toggleFavorite(entry.stableKey)
+            list.repaint()
+            if (favoritesOnly) scheduleSearch(immediately = true)
+        }
+
+        override fun update(e: AnActionEvent) {
+            val entry = list.selectedValue?.entry
+            e.presentation.isEnabled = entry != null
+            e.presentation.text = when {
+                entry != null && settings.isFavorite(entry.stableKey) ->
+                    EgovBundle.message("action.favorite.remove")
+                else -> EgovBundle.message("action.favorite.add")
+            }
+        }
 
         override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
     }

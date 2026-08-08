@@ -13,7 +13,7 @@ import io.netty.handler.codec.http.FullHttpRequest
 import io.netty.handler.codec.http.HttpMethod
 import io.netty.handler.codec.http.HttpRequest
 import io.netty.handler.codec.http.QueryStringDecoder
-import org.jetbrains.ide.HttpRequestHandler
+import org.jetbrains.ide.HttpRequestHandler.OriginCheckResult
 import org.jetbrains.ide.RestService
 
 /**
@@ -43,8 +43,7 @@ class EgovDictionaryRestService : RestService() {
         request: FullHttpRequest,
         context: ChannelHandlerContext,
     ): String? {
-        val path = urlDecoder.path().substringAfter("/$SERVICE_NAME", "").trim('/')
-        val body = when (path) {
+        val body = when (val path = urlDecoder.path().substringAfter("/$SERVICE_NAME", "").trim('/')) {
             "", "status" -> status()
             "search" -> search(urlDecoder)
             "convert" -> convert(urlDecoder)
@@ -53,7 +52,7 @@ class EgovDictionaryRestService : RestService() {
 
         val out = BufferExposingByteArrayOutputStream()
         out.write(body.toByteArray(Charsets.UTF_8))
-        RestService.send(out, request, context)
+        send(out, request, context)
         return null
     }
 
@@ -64,13 +63,9 @@ class EgovDictionaryRestService : RestService() {
      * the former means a web page cannot quietly query the IDE behind the user's back, while local tooling
      * works without a confirmation dialog on every call.
      */
-    override fun isOriginAllowed(request: HttpRequest): HttpRequestHandler.OriginCheckResult {
+    override fun isOriginAllowed(request: HttpRequest): OriginCheckResult {
         val origin = request.headers().get("Origin")
-        return if (origin.isNullOrEmpty()) {
-            HttpRequestHandler.OriginCheckResult.ALLOW
-        } else {
-            super.isOriginAllowed(request)
-        }
+        return if (origin.isNullOrEmpty()) OriginCheckResult.ALLOW else super.isOriginAllowed(request)
     }
 
     private fun status(): String {
