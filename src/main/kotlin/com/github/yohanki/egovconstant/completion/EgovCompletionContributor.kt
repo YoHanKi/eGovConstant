@@ -19,14 +19,20 @@ import com.intellij.codeInsight.lookup.LookupElement
 import com.intellij.codeInsight.lookup.LookupElementBuilder
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.project.DumbAware
 
 /**
  * Suggests standard names while a variable is being declared.
  *
  * Registered per language from the optional descriptors, and delegates the "is this a declaration"
  * question to [EgovLanguageSupport] so the core carries no language PSI.
+ *
+ * [DumbAware] because nothing here consults an IDE index. The dictionary index is this plugin's own
+ * structure, built from bundled JSON on a background thread, and the declaration check reads only local
+ * PSI. Without the marker the platform filters this contributor out for the whole of indexing, so the
+ * feature simply vanished on every project open and after every large VCS update.
  */
-class EgovCompletionContributor : CompletionContributor() {
+class EgovCompletionContributor : CompletionContributor(), DumbAware {
 
     override fun fillCompletionVariants(parameters: CompletionParameters, result: CompletionResultSet) {
         // Only basic completion. Smart completion (Ctrl+Shift+Space) is asking for expressions of a
@@ -58,6 +64,16 @@ class EgovCompletionContributor : CompletionContributor() {
             result.restartCompletionOnAnyPrefixChange()
             return
         }
+
+        // Mandatory, not an optimization. Without a restart condition the platform keeps the elements
+        // already in the popup and merely re-filters them against the longer prefix -- which is correct
+        // for a contributor whose result set only ever shrinks as the user types, and wrong for this one.
+        // `CompletionSearchStrategy` runs a *different search* per prefix: at `hs` it replaces the whole
+        // word, and at `hsN` it recognizes the capital as a boundary and appends, producing `hsNm`. That
+        // element was never in the `hs` result set, so filtering could not surface it. Typing `hs` and
+        // then `N` therefore showed nothing, while typing `hsN` outright worked -- and the strategy's own
+        // unit tests passed throughout, because they call the strategy directly.
+        result.restartCompletionOnAnyPrefixChange()
 
         val style = support.preferredStyle ?: settings.defaultStyle
         val prefix = result.prefixMatcher.prefix
@@ -113,7 +129,7 @@ class EgovCompletionContributor : CompletionContributor() {
             // inserting the prefix-preserved form, so the popup advertised `apiNm` and typed `userm`.
             .withPresentableText(insertText)
             .withTailText("  ${entry.koName}", true)
-            .withTypeText(EgovPresentation.dataType(entry) ?: entry.enName, true)
+            .withTypeText(EgovPresentation.completionTypeText(entry), true)
             .withLookupStrings(lookupStrings(entry, insertText))
             .withInsertHandler { context: InsertionContext, _ ->
                 EgovSettings.getInstance().noteUsed(entry.stableKey)

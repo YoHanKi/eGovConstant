@@ -5,6 +5,7 @@ import com.github.yohanki.egovconstant.data.EgovSettings
 import com.github.yohanki.egovconstant.naming.NameStyle
 import com.github.yohanki.egovconstant.service.DictionaryService
 import com.github.yohanki.egovconstant.service.IndexStatus
+import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.options.BoundSearchableConfigurable
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.MessageDialogBuilder
@@ -111,9 +112,18 @@ class EgovConfigurable(private val project: Project) : BoundSearchableConfigurab
      * change regardless.
      */
     override fun apply() {
-        val before = settings.useCustomOnly
+        val beforeCustomOnly = settings.useCustomOnly
+        val beforeHistory = settings.rememberSearchHistory
         super.apply()
-        if (before != settings.useCustomOnly) service.invalidate()
+
+        if (beforeCustomOnly != settings.useCustomOnly) service.invalidate()
+
+        // Turning recording off discards what was already recorded. Without this the previous queries stay
+        // in the dropdown, which reads as the setting having done nothing -- and the reason to untick it
+        // is usually not wanting those queries kept.
+        if (beforeHistory && !settings.rememberSearchHistory) {
+            PropertiesComponent.getInstance().unsetValue(EgovSearchPanel.HISTORY_KEY)
+        }
     }
 
     private fun dictionarySummary(): String =

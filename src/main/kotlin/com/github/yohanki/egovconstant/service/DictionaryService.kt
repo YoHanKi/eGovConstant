@@ -29,8 +29,15 @@ interface EgovDictionaryListener {
     }
 }
 
-/** Whether the index is usable yet. */
-enum class IndexStatus { NOT_STARTED, BUILDING, READY }
+/**
+ * Whether the index is usable yet.
+ *
+ * [FAILED] exists because its absence was indistinguishable from [BUILDING]. A build that threw was
+ * logged and forgotten: the only thing that ever re-ran a build was the change notification, which the
+ * failure path never sent, so the plugin stayed in "loading" forever -- the tool window showed a
+ * progress message that would never resolve and completion silently contributed nothing.
+ */
+enum class IndexStatus { NOT_STARTED, BUILDING, READY, FAILED }
 
 /**
  * Owns the search index and is the only thing allowed to build one.
@@ -55,6 +62,15 @@ class DictionaryService {
     private val index = AtomicReference<DictionaryIndex?>(null)
     private val building = AtomicBoolean(false)
 
+    /**
+     * Set when a build threw, cleared whenever one is started again.
+     *
+     * Without it a failure is invisible: [indexIfReady] would schedule a fresh build on every call,
+     * so a reproducible failure -- a corrupt user dictionary, say -- turned every keystroke into
+     * another doomed parse of the whole dataset.
+     */
+    private val failed = AtomicBoolean(false)
+
     private val store: EgovDictionaryStore get() = EgovDictionaryStore.getInstance()
     private val settings: EgovSettings get() = EgovSettings.getInstance()
 
@@ -67,25 +83,40 @@ class DictionaryService {
     fun indexIfReady(): DictionaryIndex? {
         val current = index.get()
         if (current != null) return current
-        scheduleBuild()
+        // A failed build is not retried automatically; the user asks for it from the tool window.
+        if (!failed.get()) scheduleBuild()
         return null
     }
 
     fun status(): IndexStatus = when {
         index.get() != null -> IndexStatus.READY
         building.get() -> IndexStatus.BUILDING
+        failed.get() -> IndexStatus.FAILED
         else -> IndexStatus.NOT_STARTED
+    }
+
+    /** Clears a failure and starts over. Backs the "try again" action in the tool window. */
+    fun retryBuild() {
+        failed.set(false)
+        scheduleBuild()
     }
 
     /**
      * Builds the index on the calling thread.
      *
      * Only for background contexts that genuinely need a result now -- a REST request, or a test.
+     *
+     * Synchronized because it bypasses the [building] guard that protects the scheduled path. Two REST
+     * requests arriving together each parsed the full dataset and built a complete index, one of which
+     * was then discarded -- on the built-in server's worker threads, which are few, so IDE traffic
+     * unrelated to this plugin stalled behind it. The second caller now waits and finds the result.
      */
+    @Synchronized
     fun indexBlocking(): DictionaryIndex {
         index.get()?.let { return it }
         val built = buildIndex()
         index.set(built)
+        failed.set(false)
         return built
     }
 
@@ -105,12 +136,18 @@ class DictionaryService {
             try {
                 val built = buildIndex()
                 index.set(built)
+                failed.set(false)
                 notifyChanged()
             } catch (e: ProcessCanceledException) {
                 // Must propagate: swallowing this breaks platform cancellation.
                 throw e
             } catch (e: Throwable) {
                 log.warn("Failed to build the eGovConstant dictionary index", e)
+                failed.set(true)
+                // Notified on failure as well as success. Listeners re-read `status()`, which is how the
+                // tool window gets to replace "loading" with something the user can act on; without this
+                // the panel kept a progress message that could never resolve.
+                notifyChanged()
             } finally {
                 building.set(false)
             }
@@ -126,6 +163,8 @@ class DictionaryService {
     fun invalidate() {
         store.invalidate()
         index.set(null)
+        // The inputs changed, so a previous failure says nothing about this build.
+        failed.set(false)
         scheduleBuild()
         notifyChanged()
     }
@@ -149,6 +188,7 @@ class DictionaryService {
     ): ImportSummary {
         val summary = store.import(entries, rejected, System.currentTimeMillis(), policy)
         index.set(null)
+        failed.set(false)
         scheduleBuild()
         return summary
     }

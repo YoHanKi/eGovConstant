@@ -38,6 +38,19 @@ interface EgovLanguageSupport {
 
         private val EP = LanguageExtension<EgovLanguageSupport>(EP_NAME)
 
-        fun forElement(element: PsiElement): EgovLanguageSupport? = EP.forLanguage(element.language)
+        /**
+         * The most specific registration for [element]'s language, or the catch-all.
+         *
+         * `forLanguage` alone walks the base-language chain and stops, so it never reaches the
+         * registration made under [com.intellij.lang.Language.ANY] -- the plugin had support for exactly
+         * the four languages named in its descriptors and returned `null` everywhere else, including in
+         * IDEs where the generic implementation would have worked perfectly well.
+         *
+         * `allForLanguageOrAny` appends the catch-all to whatever the chain produced, and the chain's
+         * results come first, so Java, Kotlin, SQL and JavaScript keep their own implementations and
+         * TypeScript still inherits JavaScript's.
+         */
+        fun forElement(element: PsiElement): EgovLanguageSupport? =
+            EP.allForLanguageOrAny(element.language).firstOrNull()
     }
 }

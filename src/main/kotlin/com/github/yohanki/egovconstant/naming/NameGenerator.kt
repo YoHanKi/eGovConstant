@@ -42,15 +42,28 @@ enum class NameStyle { CAMEL, PASCAL, SNAKE, CONSTANT }
 object NameGenerator {
 
     /**
-     * @return spellings for [base], or `null` when [base] has no Latin letters to build from.
+     * @return spellings for [base], or `null` when [base] is not something an identifier can be built
+     *   from.
      *
      * The null case is load-bearing. All 106 `DOMAIN` entries lack both an abbreviation and an English
      * name, and callers used to fall back to the Korean name, generating identifiers like `가격n10` and
      * inserting them into Java and Kotlin source. Refusing is the correct answer; the UI disables
      * insertion for those rows instead of offering a broken name.
+     *
+     * Two things are refused:
+     *
+     *  - input with no Latin letters at all, which is the original check;
+     *  - input that *mixes* Korean with Latin. [tokenize] treats a Hangul syllable as a separator and
+     *    drops it, so `가격N10` survived the letter check on the strength of its `n` and came back as the
+     *    identifier `n10` -- as did `API명` -> `api` and `CPU사용률` -> `cpu`. The tool window never showed
+     *    these because it goes through [com.github.yohanki.egovconstant.data.StdEntry.identifierBase],
+     *    but `GET /convert` calls this function directly, so the MCP server handed them to agents.
      */
     fun from(base: String?): NameVariants? {
-        val raw = tokenize(base ?: return null)
+        val input = base ?: return null
+        if (input.any(::isIgnorableLetter)) return null
+
+        val raw = tokenize(input)
         if (raw.isEmpty()) return null
         // Checked before the leading-digit fix below, which would otherwise supply the very letter being
         // looked for and turn "123" into the identifier "n123".
@@ -108,6 +121,16 @@ object NameGenerator {
 
     private fun isAsciiAlphanumeric(c: Char): Boolean =
         c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9'
+
+    /**
+     * A letter [tokenize] would silently discard rather than transliterate.
+     *
+     * Punctuation and whitespace are legitimate separators -- `Reference Amount For One Serving` has to
+     * split somewhere. A letter is different: dropping it loses meaning, and what comes out is a name
+     * that looks deliberate and means something else. Covers Hangul and any other non-Latin script,
+     * since the failure is the same for all of them.
+     */
+    private fun isIgnorableLetter(c: Char): Boolean = c.isLetter() && !isAsciiAlphanumeric(c)
 
     private fun String.capitalizeAscii(): String =
         if (isEmpty()) this else this[0].uppercaseChar() + substring(1)

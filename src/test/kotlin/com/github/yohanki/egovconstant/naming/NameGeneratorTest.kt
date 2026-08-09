@@ -101,16 +101,35 @@ class NameGeneratorTest {
     }
 
     /**
-     * Mixed input yields the Latin part, which is what a user-imported abbreviation like `명_NM` wants.
+     * Mixed Korean and Latin is refused rather than reduced to its Latin part.
      *
-     * That also means a domain name such as `가격N10` produces `n10`, since `N10` is Latin as far as this
-     * function can tell. Deciding that a `DOMAIN` entry has nothing worth naming is
-     * [com.github.yohanki.egovconstant.data.StdEntry.identifierBase]'s job, not this one's: it refuses
-     * because the entry has no abbreviation and no English name at all, never consulting the Korean name.
+     * This previously kept the Latin and dropped the rest, on the reasoning that a user-imported
+     * abbreviation like `명_NM` wants `nm`. The same rule turned the domain name `가격N10` into the
+     * identifier `n10`, `API명` into `api` and `CPU사용률` into `cpu` -- names that look deliberate and
+     * mean something else.
+     *
+     * The tool window never showed those, because it asks
+     * [com.github.yohanki.egovconstant.data.StdEntry.identifierBase] first and a `DOMAIN` row has no
+     * abbreviation to offer. `GET /convert` calls this function directly, so the MCP server was handing
+     * `n10` to agents as the standard spelling of 가격N10.
+     *
+     * Dropping a letter is not the same as splitting on a separator: a space or an underscore says
+     * "boundary", a letter says "meaning". Refusing surfaces the bad input -- an imported entry with
+     * Hangul in its `enAbbr` shows as having no identifier, which is true -- instead of hiding it inside
+     * a plausible-looking name.
      */
     @Test
-    fun `mixed korean and latin keeps only the latin part`() {
-        assertEquals("nm", variants("명_NM").camel)
-        assertEquals("n10", variants("가격N10").camel)
+    fun `mixed korean and latin is refused`() {
+        assertNull(NameGenerator.from("명_NM"))
+        assertNull(NameGenerator.from("가격N10"))
+        assertNull(NameGenerator.from("API명"))
+    }
+
+    /** Separators still split; only letters that would be discarded are grounds for refusal. */
+    @Test
+    fun `latin with separators is unaffected`() {
+        assertEquals("referenceAmount", variants("Reference Amount").camel)
+        assertEquals("userId", variants("user-id").camel)
+        assertEquals("v100", variants("V100").camel)
     }
 }

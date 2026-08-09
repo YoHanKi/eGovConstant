@@ -118,13 +118,63 @@ class EgovDictionaryStore : PersistentStateComponent<EgovDictionaryStore.Diction
     fun effectiveEntries(useCustomOnly: Boolean): List<StdEntry> {
         // Custom-only is cheap to build from scratch and rarely asked for, so only the merged view
         // is cached.
-        if (useCustomOnly) return dedupe(myState.userEntries.map { it.toEntry() })
+        if (useCustomOnly) return resolveDomains(dedupe(myState.userEntries.map { it.toEntry() }))
 
         effective.get()?.let { return it }
-        val merged = dedupe(bundled + myState.userEntries.map { it.toEntry() })
+        val merged = resolveDomains(dedupe(bundled + myState.userEntries.map { it.toEntry() }))
         effective.set(merged)
         return merged
     }
+
+    /**
+     * Copies domain metadata onto the entries that reference a domain by name.
+     *
+     * The dataset models the term-to-domain relationship as a string reference and nothing resolved it.
+     * Every one of the 5,395 bundled `TERM` rows carries a `domainName` such as `명V100`, and not one
+     * carries `dataType`, `dataLength`, `dataScale`, `domainGroup` or `unit` -- those live on the 106
+     * `DOMAIN` rows. Three separate features were reading fields that are empty for every term in the
+     * dictionary:
+     *
+     *  - the lookup element's type slot, which is the whole point of showing `VARCHAR(100)` beside a
+     *    suggested column name, was blank for every `TERM` and fell back to `enName`, which `TERM`
+     *    entries never have either;
+     *  - the detail pane's data-type row was never rendered;
+     *  - `DictionaryIndex.Query.domainGroup` and `domainCategory` filtered on a field no term had, so a
+     *    filtered search could only ever return domains.
+     *
+     * The reference resolves completely -- all 5,395 terms name one of the 106 domains, with no dangling
+     * values -- so this is a join the data always supported and nobody performed.
+     *
+     * Only blank fields are filled. An imported entry that states its own type keeps it, and `DOMAIN`
+     * rows are left alone: they are the source, not a target.
+     */
+    private fun resolveDomains(entries: List<StdEntry>): List<StdEntry> {
+        val domains = HashMap<String, StdEntry>()
+        for (entry in entries) {
+            if (entry.type != EntryType.DOMAIN) continue
+            val name = entry.domainName?.takeIf { it.isNotBlank() } ?: continue
+            domains.putIfAbsent(domainKey(name), entry)
+        }
+        if (domains.isEmpty()) return entries
+
+        return entries.map { entry ->
+            if (entry.type == EntryType.DOMAIN) return@map entry
+            val name = entry.domainName?.takeIf { it.isNotBlank() } ?: return@map entry
+            val domain = domains[domainKey(name)] ?: return@map entry
+            entry.copy(
+                domainGroup = entry.domainGroup.orIfBlank(domain.domainGroup),
+                domainCategory = entry.domainCategory.orIfBlank(domain.domainCategory),
+                dataType = entry.dataType.orIfBlank(domain.dataType),
+                dataLength = entry.dataLength.orIfBlank(domain.dataLength),
+                dataScale = entry.dataScale.orIfBlank(domain.dataScale),
+                unit = entry.unit.orIfBlank(domain.unit),
+            )
+            // `allowedValues` and the storage/display formats are deliberately not inherited: a term
+            // carries its own, and they are more specific than the domain's.
+        }
+    }
+
+    private fun domainKey(name: String): String = name.trim().replace(WHITESPACE, " ").uppercase()
 
     /**
      * Collapses entries that share a [StdEntry.stableKey], combining them instead of discarding.
@@ -271,6 +321,8 @@ class EgovDictionaryStore : PersistentStateComponent<EgovDictionaryStore.Diction
     private fun String?.orIfBlank(other: String?): String? = if (isNullOrBlank()) other else this
 
     companion object {
+        private val WHITESPACE = Regex("\\s+")
+
         fun getInstance(): EgovDictionaryStore = service()
     }
 }

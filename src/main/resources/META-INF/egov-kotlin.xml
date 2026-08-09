@@ -10,9 +10,5 @@
                 implementationClass="com.github.yohanki.egovconstant.lang.KotlinEgovLanguageSupport"/>
     </extensions>
 
-    <extensions defaultExtensionNs="com.intellij">
-        <completion.contributor
-                language="kotlin"
-                implementationClass="com.github.yohanki.egovconstant.completion.EgovCompletionContributor"/>
-    </extensions>
+    <!-- The completion contributor is registered once for every language in plugin.xml. -->
 </idea-plugin>

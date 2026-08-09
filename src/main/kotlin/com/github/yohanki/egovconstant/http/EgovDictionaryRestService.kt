@@ -7,6 +7,7 @@ import com.github.yohanki.egovconstant.json.jsonEscape
 import com.github.yohanki.egovconstant.naming.NameGenerator
 import com.github.yohanki.egovconstant.naming.NameSuggestions
 import com.github.yohanki.egovconstant.service.DictionaryService
+import com.intellij.ide.plugins.PluginManager
 import com.intellij.openapi.util.io.BufferExposingByteArrayOutputStream
 import io.netty.channel.ChannelHandlerContext
 import io.netty.handler.codec.http.FullHttpRequest
@@ -38,6 +39,17 @@ class EgovDictionaryRestService : RestService() {
 
     override fun isMethodSupported(method: HttpMethod): Boolean = method === HttpMethod.GET
 
+    /**
+     * The platform default is 30 a minute, which this endpoint's actual workload exhausts immediately.
+     *
+     * An agent naming the fields of one entity looks up one concept per field, so a fifteen-field DTO
+     * spends half the allowance in a single edit and the rest of the minute receiving 429s -- with no
+     * `Retry-After`, and a body the platform renders as HTML, so the agent could not tell a rate limit
+     * from a crash and generally retried straight into it. Nothing here writes or costs much: it is a
+     * lookup against an in-memory index.
+     */
+    override fun getMaxRequestsPerMinute(): Int = MAX_REQUESTS_PER_MINUTE
+
     override fun execute(
         urlDecoder: QueryStringDecoder,
         request: FullHttpRequest,
@@ -47,7 +59,10 @@ class EgovDictionaryRestService : RestService() {
             "", "status" -> status()
             "search" -> search(urlDecoder)
             "convert" -> convert(urlDecoder)
-            else -> return "Unknown endpoint '$path'. Try status, search or convert."
+            // Returning a String here would make the platform send its HTML error page, which an agent
+            // receives as `<!doctype html>...` and cannot act on. Every response this service produces is
+            // JSON, including the failures.
+            else -> error("UNKNOWN_ENDPOINT", "No endpoint '$path'. Available: status, search, convert.")
         }
 
         val out = BufferExposingByteArrayOutputStream()
@@ -55,6 +70,15 @@ class EgovDictionaryRestService : RestService() {
         send(out, request, context)
         return null
     }
+
+    /**
+     * The one shape every failure takes.
+     *
+     * `ok` is present on success too, so a caller can branch on one field rather than guessing from which
+     * keys happen to be there. [code] is for the caller to match on, [message] for a human reading a log.
+     */
+    private fun error(code: String, message: String): String =
+        """{"ok":false,"error":{"code":"${jsonEscape(code)}","message":"${jsonEscape(message)}"}}"""
 
     /**
      * Requests carrying no `Origin` are allowed; browser requests keep the platform's confirmation flow.
@@ -75,26 +99,52 @@ class EgovDictionaryRestService : RestService() {
         val index = service.indexBlocking()
         return buildString {
             append('{')
+            append("\"ok\":true,")
             append("\"ready\":true,")
             append("\"entries\":").append(index.size).append(',')
-            append("\"customEntries\":").append(service.userEntryCount())
+            append("\"customEntries\":").append(service.userEntryCount()).append(',')
+            // Lets the MCP server report a version mismatch precisely instead of assuming the plugin on
+            // the other end is the one it was shipped alongside.
+            append("\"pluginVersion\":\"").append(jsonEscape(pluginVersion())).append('"')
             append('}')
         }
     }
 
     private fun search(urlDecoder: QueryStringDecoder): String {
         val params = urlDecoder.parameters()
-        val query = params["q"]?.firstOrNull().orEmpty()
-        val type = params["type"]?.firstOrNull()
-            ?.let { raw -> EntryType.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } }
+
+        // An empty query used to return twenty entries in key order, every one scoring zero, presented
+        // exactly like real results. There is no sensible answer to "search for nothing"; saying so beats
+        // inventing a list the caller will treat as the top matches.
+        val query = params["q"]?.firstOrNull()?.trim().orEmpty()
+        if (query.isEmpty()) {
+            return error("MISSING_QUERY", "Parameter 'q' is required and must not be blank.")
+        }
+
+        val rawType = params["type"]?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+        // An unrecognized value used to resolve to null, which is also "no filter", so `type=TERMS` was
+        // silently answered with words and domains as though the filter had been honoured.
+        val type = if (rawType == null) null else {
+            EntryType.entries.firstOrNull { it.name.equals(rawType, ignoreCase = true) }
+                ?: return error(
+                    "BAD_TYPE",
+                    "Unknown type '$rawType'. Expected one of: " +
+                        EntryType.entries.joinToString(", ") { it.name } + ".",
+                )
+        }
+
         val limit = params["limit"]?.firstOrNull()?.toIntOrNull()?.coerceIn(1, MAX_LIMIT) ?: DEFAULT_LIMIT
 
         val index = DictionaryService.getInstance().indexBlocking()
         val hits = index.search(DictionaryIndex.Query(text = query, type = type), limit)
 
         return buildString {
-            append("{\"query\":\"").append(jsonEscape(query)).append("\",")
+            append("{\"ok\":true,")
+            append("\"query\":\"").append(jsonEscape(query)).append("\",")
             append("\"count\":").append(hits.size).append(',')
+            // `count == limit` is ambiguous on its own -- the caller cannot tell a complete answer from a
+            // truncated one, and quietly missing the entry it wanted is the expensive outcome.
+            append("\"truncated\":").append(hits.size >= limit).append(',')
             append("\"results\":[")
             hits.forEachIndexed { i, hit ->
                 if (i > 0) append(',')
@@ -104,19 +154,62 @@ class EgovDictionaryRestService : RestService() {
         }
     }
 
-    /** Converts an abbreviation to all four spellings without needing it to be in the dictionary. */
+    /**
+     * Converts an abbreviation to all four spellings, and says whether it is actually standard.
+     *
+     * The conversion itself is pure string work, which is what made this endpoint dangerous. An agent
+     * could pass a name it had just invented, get back four well-formed spellings, and reasonably conclude
+     * it had checked the name against the standard -- the exact mistake this plugin exists to prevent.
+     * Every subtoken is now looked up, so the answer distinguishes "here is how to spell a standard
+     * abbreviation" from "here is how to spell something I do not recognize".
+     */
     private fun convert(urlDecoder: QueryStringDecoder): String {
-        val abbr = urlDecoder.parameters()["abbr"]?.firstOrNull().orEmpty()
-        val variants = NameGenerator.from(abbr)
-            ?: return "{\"input\":\"${jsonEscape(abbr)}\",\"error\":\"no Latin letters to build an identifier from\"}"
+        val abbr = urlDecoder.parameters()["abbr"]?.firstOrNull()?.trim().orEmpty()
+        if (abbr.isEmpty()) {
+            return error("MISSING_ABBR", "Parameter 'abbr' is required and must not be blank.")
+        }
+
+        val variants = NameGenerator.from(abbr) ?: return error(
+            "NOT_AN_IDENTIFIER",
+            "'$abbr' cannot become an identifier: it must be Latin letters and digits. " +
+                "Search for the Korean term with /search instead.",
+        )
+
+        val index = DictionaryService.getInstance().indexBlocking()
+        // `snake` is the tokenization the generator settled on, so splitting it reproduces exactly the
+        // words the four spellings were built from.
+        val tokens = variants.snake.split('_').filter { it.isNotEmpty() }
+        val unknown = tokens.filterNot(index::isKnownWord)
+
         return buildString {
-            append("{\"input\":\"").append(jsonEscape(abbr)).append("\",")
+            append("{\"ok\":true,")
+            append("\"input\":\"").append(jsonEscape(abbr)).append("\",")
             append("\"camel\":\"").append(jsonEscape(variants.camel)).append("\",")
             append("\"pascal\":\"").append(jsonEscape(variants.pascal)).append("\",")
             append("\"snake\":\"").append(jsonEscape(variants.snake)).append("\",")
-            append("\"constant\":\"").append(jsonEscape(variants.constant)).append("\"}")
+            append("\"constant\":\"").append(jsonEscape(variants.constant)).append("\",")
+            append("\"standard\":").append(unknown.isEmpty())
+            if (unknown.isNotEmpty()) {
+                append(",\"unknownTokens\":[")
+                unknown.forEachIndexed { i, token ->
+                    if (i > 0) append(',')
+                    append('"').append(jsonEscape(token)).append('"')
+                }
+                append(']')
+                append(",\"warning\":\"Not a standard abbreviation. ")
+                append("Search the Korean concept with /search rather than using this name.\"")
+            }
+            append('}')
         }
     }
+
+    /**
+     * Asked by class rather than by id: `PluginManagerCore.getPlugin` is marked
+     * [org.jetbrains.annotations.ApiStatus.Internal], and looking the descriptor up from a class this
+     * plugin owns needs no hard-coded id to drift out of sync with the descriptor.
+     */
+    private fun pluginVersion(): String =
+        PluginManager.getPluginByClass(javaClass)?.version ?: "unknown"
 
     private fun StringBuilder.appendEntry(entry: StdEntry, score: Int) {
         val variants = NameSuggestions.variantsFor(entry)
@@ -138,11 +231,19 @@ class EgovDictionaryRestService : RestService() {
             }
             append("],")
         }
+        entry.dataScale?.let { append("\"dataScale\":\"").append(jsonEscape(it)).append("\",") }
+        entry.unit?.let { append("\"unit\":\"").append(jsonEscape(it)).append("\",") }
         if (variants != null) {
             append("\"camel\":\"").append(jsonEscape(variants.camel)).append("\",")
             append("\"pascal\":\"").append(jsonEscape(variants.pascal)).append("\",")
             append("\"snake\":\"").append(jsonEscape(variants.snake)).append("\",")
             append("\"constant\":\"").append(jsonEscape(variants.constant)).append("\",")
+        } else {
+            // Stated rather than left to inference. A caller that just sees the spellings missing has to
+            // guess why, and the guess that costs something is building a name out of the Korean instead.
+            append("\"insertable\":false,")
+            append("\"reason\":\"A domain describes a column type and has no identifier of its own. ")
+            append("Use dataType/dataLength here, and /search for the term that carries the name.\",")
         }
         append("\"score\":").append(score)
         append('}')
@@ -152,5 +253,11 @@ class EgovDictionaryRestService : RestService() {
         private const val SERVICE_NAME = "egovconstant"
         private const val DEFAULT_LIMIT = 20
         private const val MAX_LIMIT = 200
+
+        /**
+         * Generous because the requests are cheap and the caller is usually a loop over an entity's
+         * fields. High enough not to be reached in normal work, low enough to stay a runaway guard.
+         */
+        private const val MAX_REQUESTS_PER_MINUTE = 600
     }
 }

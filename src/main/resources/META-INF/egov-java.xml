@@ -6,10 +6,9 @@
                 implementationClass="com.github.yohanki.egovconstant.lang.JavaEgovLanguageSupport"/>
     </extensions>
 
-    <extensions defaultExtensionNs="com.intellij">
-        <completion.contributor
-                language="JAVA"
-                implementationClass="com.github.yohanki.egovconstant.completion.EgovCompletionContributor"/>
-
-    </extensions>
+    <!--
+      No completion.contributor here. It is registered once in plugin.xml for every language: the backing
+      CompletionExtension folds "any" into the set it looks up for JAVA, so registering the same class in
+      both places returns it twice and every suggestion appears twice in the popup.
+    -->
 </idea-plugin>
