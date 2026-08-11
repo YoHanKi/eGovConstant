@@ -10,6 +10,8 @@
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-08-11
+
 ### Added
 
 - **표준 표기 검사(인스펙션)** 추가. 표준용어는 표준단어의 *영문약어* 조합이므로 `userName` 은 개념은
@@ -197,7 +199,8 @@
 - 커스텀 JSON 사전 가져오기 지원.
 - 변수 검색 및 자동 완성 지원.
 
-[Unreleased]: https://github.com/YoHanKi/eGovConstant/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/YoHanKi/eGovConstant/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/YoHanKi/eGovConstant/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/YoHanKi/eGovConstant/compare/v1.6.4...v2.0.0
 [1.6.4]: https://github.com/YoHanKi/eGovConstant/compare/v1.5.2...v1.6.4
 [1.5.2]: https://github.com/YoHanKi/eGovConstant/compare/v1.5.1...v1.5.2
