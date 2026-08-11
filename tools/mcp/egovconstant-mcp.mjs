@@ -135,15 +135,20 @@ const TOOLS = [
   {
     name: 'egov_convert',
     description:
-      'Convert an abbreviation such as USER_ID into camelCase, PascalCase, snake_case and ' +
-      'CONSTANT_CASE, and check whether it is actually part of the standard. The response carries ' +
-      '`standard`: when it is false the name is NOT standard and `unknownTokens` lists the parts that ' +
-      'are not standard vocabulary -- search the Korean concept with egov_search instead of using it. ' +
-      'Use this when you already have an abbreviation; use egov_search when you have a concept.',
+      'Check whether a name you already have is standard, and convert it into camelCase, PascalCase, ' +
+      'snake_case and CONSTANT_CASE. The response carries `standard`. When it is false, read on: ' +
+      '`standardSpelling` holds the corrected name in all four spellings and `spelledOutWords` says ' +
+      'which words were written out instead of abbreviated (userName -> userNm, because the standard ' +
+      'word 명 is NM); `unknownTokens` lists parts that are not standard vocabulary at all, in which ' +
+      'case there is no correction and you should search the Korean concept with egov_search instead. ' +
+      'Use this to validate a name you have; use egov_search when you have a concept and need a name.',
     inputSchema: {
       type: 'object',
       properties: {
-        abbreviation: { type: 'string', description: 'For example USER_ID or REG_YMD.' },
+        abbreviation: {
+          type: 'string',
+          description: 'Any identifier or abbreviation: USER_ID, REG_YMD, userName.',
+        },
       },
       required: ['abbreviation'],
     },

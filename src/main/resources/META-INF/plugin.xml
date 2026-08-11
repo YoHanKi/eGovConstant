@@ -100,6 +100,29 @@
             <descriptionDirectoryName>EgovRename</descriptionDirectoryName>
         </intentionAction>
 
+        <!--
+          Reports names spelled with an English word where the standard defines an abbreviation.
+
+          No <language>, deliberately: the check is the language-neutral one the completion contributor
+          already uses to decide where a name is being declared, so it covers Java, Kotlin, SQL,
+          JavaScript and anything else that implements PsiNameIdentifierOwner - which is the same set
+          the rest of the plugin supports.
+
+          enabledByDefault="false" is not timidity. The standard was written for database columns, and
+          applied to ordinary application code it would propose renaming `userService` to `userSrvc`.
+          The inspection narrows itself further (see its own documentation), but the decision to hold a
+          codebase to the standard is the user's, and an inspection that lights up a project the moment
+          the plugin is installed would be the wrong way to ask.
+        -->
+        <localInspection
+                implementationClass="com.github.yohanki.egovconstant.inspection.EgovStandardNameInspection"
+                shortName="EgovStandardName"
+                bundle="messages.EgovBundle"
+                key="inspection.standardName.displayName"
+                groupKey="inspection.group"
+                level="WEAK WARNING"
+                enabledByDefault="false"/>
+
         <!-- Carries a 1.x project-level dictionary over to application-level storage, once per project. -->
         <postStartupActivity
                 implementation="com.github.yohanki.egovconstant.data.EgovLegacyMigrationActivity"/>

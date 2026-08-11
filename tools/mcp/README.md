@@ -64,7 +64,7 @@ IDE 내장 서버 기본 포트는 **63342**입니다. IDE를 여러 개 실행�
 | Tool | Purpose |
 |---|---|
 | `egov_search` | Look up a Korean term, an English abbreviation, or Hangul initial consonants. Returns the official abbreviation plus camelCase, PascalCase, snake_case and CONSTANT_CASE spellings. |
-| `egov_convert` | Convert an abbreviation you already know into all four spellings. |
+| `egov_convert` | Check a name you already have against the standard, and convert it into all four spellings. |
 | `egov_status` | Report how many entries are loaded. Useful for checking the connection. |
 
 ### Example
@@ -101,6 +101,34 @@ Initial-consonant search works: `{ "query": "ㅅㅇㅈ" }` finds 사용자, 승�
 `DOMAIN` entries carry no English abbreviation, so they have no `camel`/`snake` fields. That is
 deliberate — the dictionary has no Latin name for them, and generating one from the Korean name
 produces identifiers like `가격n10`.
+
+### Validating a name you already have
+
+```
+egov_convert { "abbreviation": "userName" }
+```
+
+```json
+{
+  "ok": true,
+  "input": "userName",
+  "camel": "userName",
+  "snake": "user_name",
+  "standard": false,
+  "spelledOutWords": [{ "word": "name", "abbreviation": "nm" }],
+  "standardSpelling": { "camel": "userNm", "snake": "user_nm", "constant": "USER_NM" },
+  "warning": "Not standard as written. Use standardSpelling, ..."
+}
+```
+
+The standard names a concept with each word's **abbreviation**, so `userName` is the right concept
+spelled the wrong way. When a part of the name is not standard vocabulary at all it appears in
+`unknownTokens` and there is no `standardSpelling` — search the Korean concept with `egov_search`
+instead of correcting it.
+
+표준용어는 표준단어의 **영문약어**를 조합해 만듭니다. `userName` 은 개념은 맞지만 표기가 틀린
+경우이며, `standardSpelling` 에 바른 표기가 들어옵니다. 사전에 없는 단어가 섞여 있으면
+`unknownTokens` 만 채워지고 교정안은 제공하지 않습니다.
 
 ## The HTTP endpoints
 

@@ -20,6 +20,17 @@ data class ParseResult(
 }
 
 /**
+ * The document is valid JSON but not the array of entries the format requires.
+ *
+ * Its own type because it is the one parse failure with a cause a user can act on -- almost always a
+ * single entry pasted without the enclosing brackets -- and the UI has a translated sentence for it,
+ * whereas everything else can only be reported as the parser's own English complaint plus a position.
+ */
+class NotAnArrayException : JsonParseException(NOT_AN_ARRAY_MESSAGE, 0)
+
+private const val NOT_AN_ARRAY_MESSAGE = "The document must be a JSON array of entries"
+
+/**
  * Reads dictionary entries from JSON.
  *
  * Used for both the bundled resources and text a user pastes into the import panel, so it reports
@@ -33,8 +44,7 @@ object DictionaryJson {
      */
     fun parse(text: String): ParseResult {
         val root = JsonReader.parse(text)
-        val array = root.asArrayOrNull()
-            ?: throw JsonParseException("The document must be a JSON array of entries", 0)
+        val array = root.asArrayOrNull() ?: throw NotAnArrayException()
 
         val entries = ArrayList<StdEntry>(array.items.size)
         val rejected = ArrayList<ParseResult.Rejection>()

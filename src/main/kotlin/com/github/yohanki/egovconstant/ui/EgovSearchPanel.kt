@@ -104,6 +104,9 @@ class EgovSearchPanel(private val project: Project) : BorderLayoutPanel(), com.i
 
     private var typeFilter: EntryType? = null
     private var favoritesOnly = false
+
+    /** Written by the search thread, read by the EDT when it renders the status line. */
+    @Volatile
     private var totalCount = 0
 
     init {

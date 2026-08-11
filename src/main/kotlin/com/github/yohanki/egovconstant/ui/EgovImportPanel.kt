@@ -3,14 +3,14 @@ package com.github.yohanki.egovconstant.ui
 import com.github.yohanki.egovconstant.EgovBundle
 import com.github.yohanki.egovconstant.data.DictionaryJson
 import com.github.yohanki.egovconstant.data.ImportPolicy
+import com.github.yohanki.egovconstant.data.NotAnArrayException
 import com.github.yohanki.egovconstant.data.ParseResult
-import com.github.yohanki.egovconstant.data.StdEntry
 import com.github.yohanki.egovconstant.json.JsonParseException
 import com.github.yohanki.egovconstant.service.DictionaryService
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.editor.colors.EditorColorsManager
-import com.intellij.openapi.editor.colors.EditorFontType
+import com.intellij.openapi.fileChooser.FileChooser
+import com.intellij.openapi.fileChooser.FileChooserDescriptor
 import com.intellij.openapi.fileChooser.FileChooserFactory
 import com.intellij.openapi.fileChooser.FileSaverDescriptor
 import com.intellij.openapi.progress.ProgressIndicator
@@ -18,6 +18,7 @@ import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.progress.Task
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
+import java.io.File
 import java.io.IOException
 import java.nio.file.Path
 import com.intellij.ui.ScrollPaneFactory
@@ -32,7 +33,7 @@ import javax.swing.JButton
 import javax.swing.JPanel
 
 /**
- * Imports a user dictionary pasted as JSON.
+ * Imports a user dictionary, either pasted as JSON or read from a file.
  *
  * The previous panel had two bugs that made it actively hostile:
  *
@@ -50,13 +51,17 @@ class EgovImportPanel(private val project: Project) : BorderLayoutPanel(), Dispo
 
     private val editor = JBTextArea().apply {
         lineWrap = false
-        font = EditorColorsManager.getInstance().globalScheme.getFont(EditorFontType.PLAIN)
+        // Not the editor font as such: a coding font has no Hangul, and a JTextArea -- unlike the editor
+        // -- does no per-glyph fallback, so the Korean half of the example rendered as boxes. See
+        // [EgovFonts].
+        font = EgovFonts.code()
         // A real placeholder, so the field is genuinely empty until the user types.
         emptyText.text = EgovBundle.message("import.hint")
     }
 
     private val statusLabel = JBLabel().apply { isVisible = false }
     private val importButton = JButton(EgovBundle.message("import.action"))
+    private val loadButton = JButton(EgovBundle.message("import.load"))
     private val clearButton = JButton(EgovBundle.message("import.clear"))
     private val exportButton = JButton(EgovBundle.message("export.action"))
 
@@ -69,6 +74,7 @@ class EgovImportPanel(private val project: Project) : BorderLayoutPanel(), Dispo
 
         val actions = JPanel(FlowLayout(FlowLayout.LEFT, EgovSpacing.TINY, EgovSpacing.TINY)).apply {
             add(importButton)
+            add(loadButton)
             add(clearButton)
             add(exportButton)
         }
@@ -88,6 +94,7 @@ class EgovImportPanel(private val project: Project) : BorderLayoutPanel(), Dispo
         )
 
         importButton.addActionListener { startImport() }
+        loadButton.addActionListener { importFromFile() }
         clearButton.addActionListener {
             editor.text = ""
             statusLabel.isVisible = false
@@ -129,39 +136,127 @@ class EgovImportPanel(private val project: Project) : BorderLayoutPanel(), Dispo
         }
     }
 
+    /**
+     * Says why nothing happened instead of silently doing nothing.
+     *
+     * The example is only inserted into an empty field -- overwriting whatever a user had typed would be
+     * worse -- but the previous version simply returned, so clicking the link with text in the field
+     * looked like a dead control.
+     */
     private fun insertExample() {
-        if (editor.text.isBlank()) editor.text = EXAMPLE_JSON
+        if (editor.text.isBlank()) {
+            editor.text = EXAMPLE_JSON
+        } else {
+            showStatus(EgovBundle.message("import.example.notEmpty"), error = false)
+        }
         editor.requestFocusInWindow()
     }
 
     private fun startImport() {
-        val text = editor.text
-        if (text.isBlank()) {
+        if (editor.text.isBlank()) {
             showStatus(EgovBundle.message("import.error.empty"), error = true)
             return
         }
+        // Read now, on the EDT, rather than from the background thread: the user can keep typing.
+        val text = editor.text
+        prepareAndImport(clearEditorAfterwards = true) { text }
+    }
 
-        val parsed = try {
-            DictionaryJson.parse(text)
-        } catch (e: JsonParseException) {
-            // A message written for a human, rather than a JSON library's internal complaint, and pointing
-            // at where the document actually goes wrong.
-            val where = positionOf(text, e.offset)
+    /**
+     * Imports a file directly, without routing it through the text area.
+     *
+     * Export has existed since 2.0 and import had no counterpart: the only way to take a colleague's
+     * exported dictionary was to open it in an editor, select all, and paste. A shared dictionary is
+     * routinely a megabyte or more, which is a paste no one wants to make and a document no text area
+     * should have to hold just to be handed straight to the parser.
+     */
+    private fun importFromFile() {
+        val descriptor = FileChooserDescriptor(true, false, false, false, false, false)
+            .withTitle(EgovBundle.message("import.title"))
+            .withDescription(EgovBundle.message("import.load.description"))
+            .withFileFilter { it.extension.equals("json", ignoreCase = true) }
+
+        val chosen = FileChooser.chooseFile(descriptor, project, null) ?: return
+        if (chosen.length > MAX_IMPORT_BYTES) {
             showStatus(
-                EgovBundle.message("import.error.format", "${e.message} ($where)"),
+                EgovBundle.message("import.error.tooLarge", MAX_IMPORT_BYTES / BYTES_PER_MB),
                 error = true,
             )
             return
         }
 
-        if (parsed.entries.isEmpty() && parsed.rejected.isEmpty()) {
-            showStatus(EgovBundle.message("import.error.empty"), error = true)
-            return
+        val path = chosen.path
+        prepareAndImport(clearEditorAfterwards = false) { File(path).readText(Charsets.UTF_8) }
+    }
+
+    /**
+     * Reads, parses and counts conflicts on a background thread, then asks and imports.
+     *
+     * All three of those are background work and only one of them used to be. Parsing ran on the EDT,
+     * and so did the conflict count -- which reaches [com.github.yohanki.egovconstant.data.EgovDictionaryStore.conflictCount],
+     * the first call to which loads and parses 3.7MB of bundled JSON. Importing from a freshly opened
+     * Import tab, before anything had built the index, therefore froze the UI for the duration.
+     *
+     * @param clearEditorAfterwards true when the text came from the text area, which is emptied once its
+     *   contents have been taken.
+     */
+    private fun prepareAndImport(clearEditorAfterwards: Boolean, source: () -> String) {
+        ProgressManager.getInstance().run(
+            object : Task.Backgroundable(project, EgovBundle.message("progress.prepare"), false) {
+                private var prepared: Prepared? = null
+
+                override fun run(indicator: ProgressIndicator) {
+                    prepared = try {
+                        prepare(source())
+                    } catch (e: IOException) {
+                        Prepared.Failed(EgovBundle.message("import.error.read", e.message ?: ""))
+                    }
+                }
+
+                override fun onFinished() {
+                    val outcome = prepared ?: return
+                    ApplicationManager.getApplication().invokeLater {
+                        when (outcome) {
+                            is Prepared.Failed -> showStatus(outcome.message, error = true)
+                            is Prepared.Ok -> confirmAndImport(outcome, clearEditorAfterwards)
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    /** What a document turned out to be, decided off the EDT so the failure text is ready to show. */
+    private sealed interface Prepared {
+        data class Ok(val result: ParseResult, val conflicts: Int) : Prepared
+        data class Failed(val message: String) : Prepared
+    }
+
+    private fun prepare(text: String): Prepared {
+        val parsed = try {
+            DictionaryJson.parse(text)
+        } catch (e: NotAnArrayException) {
+            // The parser's own message is English prose written for a developer. This one case is common
+            // enough -- a single entry pasted without its enclosing brackets -- to be worth saying in the
+            // user's language.
+            return Prepared.Failed(EgovBundle.message("import.error.notArray"))
+        } catch (e: JsonParseException) {
+            // A message written for a human, rather than a JSON library's internal complaint, and pointing
+            // at where the document actually goes wrong.
+            val where = positionOf(text, e.offset)
+            return Prepared.Failed(EgovBundle.message("import.error.format", "${e.message} ($where)"))
         }
 
-        val policy = askPolicy(parsed.entries) ?: return
+        if (parsed.entries.isEmpty() && parsed.rejected.isEmpty()) {
+            return Prepared.Failed(EgovBundle.message("import.error.empty"))
+        }
+        return Prepared.Ok(parsed, DictionaryService.getInstance().conflictCount(parsed.entries))
+    }
 
-        // Importing forces the bundled dataset to load, so it must not run on the EDT.
+    private fun confirmAndImport(prepared: Prepared.Ok, clearEditorAfterwards: Boolean) {
+        val parsed = prepared.result
+        val policy = askPolicy(prepared.conflicts, parsed.entries.size) ?: return
+
         ProgressManager.getInstance().run(
             object : Task.Backgroundable(project, EgovBundle.message("progress.import"), false) {
                 private var message: String = ""
@@ -192,7 +287,7 @@ class EgovImportPanel(private val project: Project) : BorderLayoutPanel(), Dispo
                         if (parsed.rejected.isNotEmpty()) {
                             statusLabel.toolTipText = describeRejections(parsed.rejected)
                         }
-                        editor.text = ""
+                        if (clearEditorAfterwards) editor.text = ""
                     }
                 }
             }
@@ -205,13 +300,12 @@ class EgovImportPanel(private val project: Project) : BorderLayoutPanel(), Dispo
      * Silently merging is the wrong default to assume for everyone: a dictionary a team agreed on is
      * usually meant to win, a personal one usually is not. The question is only asked when it matters.
      */
-    private fun askPolicy(incoming: List<StdEntry>): ImportPolicy? {
-        val conflicts = DictionaryService.getInstance().conflictCount(incoming)
+    private fun askPolicy(conflicts: Int, incoming: Int): ImportPolicy? {
         if (conflicts == 0) return ImportPolicy.MERGE
 
         val choice = Messages.showDialog(
             project,
-            EgovBundle.message("import.conflict.message", conflicts, incoming.size),
+            EgovBundle.message("import.conflict.message", conflicts, incoming),
             EgovBundle.message("import.conflict.title"),
             arrayOf(
                 EgovBundle.message("import.conflict.merge"),
@@ -270,6 +364,17 @@ class EgovImportPanel(private val project: Project) : BorderLayoutPanel(), Dispo
     private companion object {
         private const val REJECTION_DETAIL_LIMIT = 10
         private const val DEFAULT_EXPORT_NAME = "egovconstant-dictionary.json"
+
+        private const val BYTES_PER_MB = 1024L * 1024L
+
+        /**
+         * Ceiling on a file import.
+         *
+         * The whole document is held in memory as a string and again as parsed entries, and the bundled
+         * national standard -- 7,200 entries -- is 3.7MB, so anything past this is not a dictionary that
+         * went wrong somewhere on the way here.
+         */
+        private const val MAX_IMPORT_BYTES = 32L * 1024L * 1024L
 
         private val EXAMPLE_JSON = """
             [

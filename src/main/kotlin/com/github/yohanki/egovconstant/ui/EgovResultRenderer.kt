@@ -74,7 +74,8 @@ class EgovResultRenderer(
      * lines.
      *
      * The comparison is case-insensitive and ignores separators, matching how the index normalizes, so
-     * typing `user_id` still highlights inside `userId`.
+     * typing `user_id` still highlights inside `userId`. That is [EgovMatchRange]'s job; it used to be a
+     * plain `indexOf`, which meant a query the index had matched on frequently highlighted nothing.
      */
     private fun appendHighlighted(
         text: String,
@@ -82,13 +83,8 @@ class EgovResultRenderer(
         attributes: SimpleTextAttributes,
         selected: Boolean,
     ) {
-        val needle = query.trim()
-        if (needle.isEmpty() || selected) {
-            append(text, attributes)
-            return
-        }
-        val start = text.indexOf(needle, ignoreCase = true)
-        if (start < 0) {
+        val matched = if (selected) null else EgovMatchRange.of(text, query)
+        if (matched == null) {
             append(text, attributes)
             return
         }
@@ -98,8 +94,8 @@ class EgovResultRenderer(
             null,
             attributes.style,
         )
-        if (start > 0) append(text.substring(0, start), attributes)
-        append(text.substring(start, start + needle.length), highlight)
-        append(text.substring(start + needle.length), attributes)
+        if (matched.first > 0) append(text.substring(0, matched.first), attributes)
+        append(text.substring(matched.first, matched.last + 1), highlight)
+        append(text.substring(matched.last + 1), attributes)
     }
 }

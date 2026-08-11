@@ -48,6 +48,10 @@ dependencies {
         bundledModules(providers.gradleProperty("platformBundledModules").map { it.split(',') })
 
         testFramework(TestFrameworkType.Platform)
+        // Java PSI fixtures. The compliance inspection is registered for every language and decides
+        // what to flag from PSI, so the only way to test that it flags a field and leaves a
+        // type-named variable alone is to run it over a real file.
+        testFramework(TestFrameworkType.Plugin.Java)
     }
 }
 

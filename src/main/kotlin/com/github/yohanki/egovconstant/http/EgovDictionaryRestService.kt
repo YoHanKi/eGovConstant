@@ -4,7 +4,7 @@ import com.github.yohanki.egovconstant.data.EntryType
 import com.github.yohanki.egovconstant.data.StdEntry
 import com.github.yohanki.egovconstant.index.DictionaryIndex
 import com.github.yohanki.egovconstant.json.jsonEscape
-import com.github.yohanki.egovconstant.naming.NameGenerator
+import com.github.yohanki.egovconstant.naming.NameCompliance
 import com.github.yohanki.egovconstant.naming.NameSuggestions
 import com.github.yohanki.egovconstant.service.DictionaryService
 import com.intellij.ide.plugins.PluginManager
@@ -160,8 +160,12 @@ class EgovDictionaryRestService : RestService() {
      * The conversion itself is pure string work, which is what made this endpoint dangerous. An agent
      * could pass a name it had just invented, get back four well-formed spellings, and reasonably conclude
      * it had checked the name against the standard -- the exact mistake this plugin exists to prevent.
-     * Every subtoken is now looked up, so the answer distinguishes "here is how to spell a standard
-     * abbreviation" from "here is how to spell something I do not recognize".
+     *
+     * Which is what the first fix for that got wrong. It looked every subtoken up with
+     * [DictionaryIndex.isKnownWord], and that accepts English *names* as well as abbreviations, because
+     * it exists to keep the spell checker quiet. So `USER_NAME` came back `"standard": true` -- it is
+     * not; the standard word 명 is spelled `NM`. [NameCompliance] asks the question this endpoint
+     * actually has, and can now answer with the standard spelling rather than only a refusal.
      */
     private fun convert(urlDecoder: QueryStringDecoder): String {
         val abbr = urlDecoder.parameters()["abbr"]?.firstOrNull()?.trim().orEmpty()
@@ -169,17 +173,13 @@ class EgovDictionaryRestService : RestService() {
             return error("MISSING_ABBR", "Parameter 'abbr' is required and must not be blank.")
         }
 
-        val variants = NameGenerator.from(abbr) ?: return error(
+        val index = DictionaryService.getInstance().indexBlocking()
+        val result = NameCompliance.check(index, abbr) ?: return error(
             "NOT_AN_IDENTIFIER",
             "'$abbr' cannot become an identifier: it must be Latin letters and digits. " +
                 "Search for the Korean term with /search instead.",
         )
-
-        val index = DictionaryService.getInstance().indexBlocking()
-        // `snake` is the tokenization the generator settled on, so splitting it reproduces exactly the
-        // words the four spellings were built from.
-        val tokens = variants.snake.split('_').filter { it.isNotEmpty() }
-        val unknown = tokens.filterNot(index::isKnownWord)
+        val variants = result.variants
 
         return buildString {
             append("{\"ok\":true,")
@@ -188,16 +188,52 @@ class EgovDictionaryRestService : RestService() {
             append("\"pascal\":\"").append(jsonEscape(variants.pascal)).append("\",")
             append("\"snake\":\"").append(jsonEscape(variants.snake)).append("\",")
             append("\"constant\":\"").append(jsonEscape(variants.constant)).append("\",")
-            append("\"standard\":").append(unknown.isEmpty())
-            if (unknown.isNotEmpty()) {
+            append("\"standard\":").append(result.isStandard)
+
+            if (result.replacements.isNotEmpty()) {
+                // Named as words rather than as "unknown": these are recognized concepts written the
+                // long way, and saying so is what lets a caller fix the name instead of abandoning it.
+                append(",\"spelledOutWords\":[")
+                result.replacements.forEachIndexed { i, replacement ->
+                    if (i > 0) append(',')
+                    append("{\"word\":\"").append(jsonEscape(replacement.word)).append("\",")
+                    // Not "standard": that key is a boolean one level up, and a caller reading two
+                    // fields of the same name with different types will eventually read the wrong one.
+                    append("\"abbreviation\":\"").append(jsonEscape(replacement.abbreviation)).append("\"}")
+                }
+                append(']')
+            }
+
+            result.suggestion?.let { standard ->
+                append(",\"standardSpelling\":{")
+                append("\"camel\":\"").append(jsonEscape(standard.camel)).append("\",")
+                append("\"pascal\":\"").append(jsonEscape(standard.pascal)).append("\",")
+                append("\"snake\":\"").append(jsonEscape(standard.snake)).append("\",")
+                append("\"constant\":\"").append(jsonEscape(standard.constant)).append('"')
+                append('}')
+            }
+
+            if (result.unknown.isNotEmpty()) {
                 append(",\"unknownTokens\":[")
-                unknown.forEachIndexed { i, token ->
+                result.unknown.forEachIndexed { i, token ->
                     if (i > 0) append(',')
                     append('"').append(jsonEscape(token)).append('"')
                 }
                 append(']')
-                append(",\"warning\":\"Not a standard abbreviation. ")
-                append("Search the Korean concept with /search rather than using this name.\"")
+            }
+
+            if (!result.isStandard) {
+                append(",\"warning\":\"")
+                append(
+                    if (result.suggestion != null) {
+                        "Not standard as written. Use standardSpelling, which replaces each spelled-out " +
+                            "word with the standard abbreviation."
+                    } else {
+                        "Not a standard abbreviation. Search the Korean concept with /search rather " +
+                            "than using this name."
+                    }
+                )
+                append('"')
             }
             append('}')
         }
