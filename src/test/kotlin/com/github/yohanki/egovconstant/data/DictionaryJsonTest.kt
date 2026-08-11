@@ -102,11 +102,17 @@ class DictionaryJsonTest {
         assertEquals("10", result.entries.single().dataLength)
     }
 
+    /**
+     * Distinguishable from a syntax error on purpose: pasting one entry without its brackets is the
+     * common mistake, and the import panel has a translated sentence for exactly that case.
+     */
     @Test
-    fun `a non-array document is rejected`() {
-        assertThrows(JsonParseException::class.java) {
+    fun `a non-array document is rejected as such`() {
+        assertThrows(NotAnArrayException::class.java) {
             DictionaryJson.parse("""{ "type": "TERM", "koName": "사용자" }""")
         }
+        // Still a JsonParseException, so handlers that only care that parsing failed are unaffected.
+        assertThrows(JsonParseException::class.java) { DictionaryJson.parse("\"a string\"") }
     }
 
     @Test

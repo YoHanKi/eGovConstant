@@ -34,7 +34,38 @@
         </extensionPoint>
     </extensionPoints>
 
+    <!--
+      The generic support implementation, as the catch-all.
+
+      It uses nothing but platform PSI - `PsiNameIdentifierOwner` and the element's parent - so it is safe
+      in any language. It was nevertheless registered only for SQL and JavaScript, so the lookup found
+      nothing in PyCharm, GoLand, RubyMine, PhpStorm, CLion or Rider and the contributor returned
+      immediately. Language-specific registrations still win: EgovLanguageSupport.forElement consults them
+      first and only falls back here.
+
+      The `language` attribute is omitted rather than set to "any". LanguageExtensionPoint.getKey()
+      normalizes a missing value to the empty string, which is Language.ANY's id; the literal "any" is a
+      convention of the completion EP alone (see below) and would simply never match here.
+    -->
+    <extensions defaultExtensionNs="com.github.yohanki.egovconstant">
+        <languageSupport
+                implementationClass="com.github.yohanki.egovconstant.lang.GenericEgovLanguageSupport"/>
+    </extensions>
+
     <extensions defaultExtensionNs="com.intellij">
+        <!--
+          Registered once, for every language, and deliberately NOT also per language.
+
+          `completion.contributor` is backed by CompletionExtension, whose buildExtensions collects the
+          language id, every base language id AND the literal "any" into one set. A class registered for
+          both JAVA and "any" is therefore returned twice for a Java file and runs twice, putting every
+          suggestion in the popup twice over. One registration covers everything; the per-language
+          descriptors carry only their `languageSupport`, which is what genuinely differs between them.
+        -->
+        <completion.contributor
+                language="any"
+                implementationClass="com.github.yohanki.egovconstant.completion.EgovCompletionContributor"/>
+
         <toolWindow
                 id="eGovConstant"
                 factoryClass="com.github.yohanki.egovconstant.ui.EgovToolWindowFactory"
@@ -69,6 +100,29 @@
             <descriptionDirectoryName>EgovRename</descriptionDirectoryName>
         </intentionAction>
 
+        <!--
+          Reports names spelled with an English word where the standard defines an abbreviation.
+
+          No <language>, deliberately: the check is the language-neutral one the completion contributor
+          already uses to decide where a name is being declared, so it covers Java, Kotlin, SQL,
+          JavaScript and anything else that implements PsiNameIdentifierOwner - which is the same set
+          the rest of the plugin supports.
+
+          enabledByDefault="false" is not timidity. The standard was written for database columns, and
+          applied to ordinary application code it would propose renaming `userService` to `userSrvc`.
+          The inspection narrows itself further (see its own documentation), but the decision to hold a
+          codebase to the standard is the user's, and an inspection that lights up a project the moment
+          the plugin is installed would be the wrong way to ask.
+        -->
+        <localInspection
+                implementationClass="com.github.yohanki.egovconstant.inspection.EgovStandardNameInspection"
+                shortName="EgovStandardName"
+                bundle="messages.EgovBundle"
+                key="inspection.standardName.displayName"
+                groupKey="inspection.group"
+                level="WEAK WARNING"
+                enabledByDefault="false"/>
+
         <!-- Carries a 1.x project-level dictionary over to application-level storage, once per project. -->
         <postStartupActivity
                 implementation="com.github.yohanki.egovconstant.data.EgovLegacyMigrationActivity"/>
@@ -92,4 +146,21 @@
                 bundle="messages.EgovBundle"
                 key="notification.group"/>
     </extensions>
+
+    <!--
+      Text and description come from the resource bundle by convention, keyed on the action id, so the
+      menu item is translated like everything else.
+
+      No <keyboard-shortcut> on purpose. Every unclaimed combination is unclaimed for a reason, and a
+      plugin that takes one shadows whatever the user had bound there without telling them. Registering
+      the action is what makes Keymap and Find Action able to see it.
+    -->
+    <actions>
+        <action id="eGovConstant.ShowSearch"
+                class="com.github.yohanki.egovconstant.ui.EgovShowSearchAction"
+                icon="/icons/egovAction.svg">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
+    </actions>
 </idea-plugin>

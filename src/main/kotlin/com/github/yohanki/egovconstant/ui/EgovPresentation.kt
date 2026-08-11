@@ -40,14 +40,28 @@ object EgovPresentation {
     fun description(entry: StdEntry): String? = entry.localizedDescription(EgovBundle.isEnglish())
 
     /**
-     * Compact data type, e.g. `NUMERIC(10)`.
+     * Compact data type, e.g. `NUMERIC(10)` or `NUMERIC(15,2)`.
      *
-     * This is what belongs in a lookup element's type text -- the slot the IDE reserves for the type of
-     * the thing being completed. The contributor previously put the entry's own enum name there.
+     * `TERM` entries carry no type of their own; they reference a domain by name and the store resolves
+     * that reference before indexing, so by the time an entry reaches the UI the fields are populated.
      */
     fun dataType(entry: StdEntry): String? {
-        val base = entry.dataType ?: return null
-        val length = entry.dataLength ?: return base
-        return "$base($length)"
+        val base = entry.dataType?.takeIf { it.isNotBlank() } ?: return null
+        val length = entry.dataLength?.takeIf { it.isNotBlank() } ?: return base
+        val scale = entry.dataScale?.takeIf { it.isNotBlank() && it != "0" }
+        return if (scale == null) "$base($length)" else "$base($length,$scale)"
     }
+
+    /**
+     * What belongs in a lookup element's type slot -- the place the IDE reserves for the type of the
+     * thing being completed.
+     *
+     * For a `TERM` that is the column type inherited from its domain. `WORD` entries have no type, and
+     * putting their English name there -- which is what used to happen, for all 1,699 of them -- reads
+     * as one: a popup row ending in `Account` looks like it completes something of that type. They get
+     * their kind instead, which is the distinction that actually matters when choosing: a `TERM` is a
+     * finished name, a `WORD` is a fragment to compose one from.
+     */
+    fun completionTypeText(entry: StdEntry): String =
+        dataType(entry) ?: if (entry.type == EntryType.TERM) "" else typeLabel(entry.type)
 }

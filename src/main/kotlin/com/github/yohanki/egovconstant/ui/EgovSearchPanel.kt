@@ -72,7 +72,19 @@ class EgovSearchPanel(private val project: Project) : BorderLayoutPanel(), com.i
     private val service = DictionaryService.getInstance()
     private val settings = EgovSettings.getInstance()
 
-    private val searchField = SearchTextField(HISTORY_KEY).apply {
+    /**
+     * Recording is gated on the setting rather than the field being constructed without a history key.
+     *
+     * "Remember recent searches" was a checkbox that did nothing: it was bound and persisted, but no code
+     * ever read it, and the field recorded every query regardless. Overriding the recording hook -- rather
+     * than choosing a constructor -- means unticking it takes effect on the open tool window instead of
+     * only on the next one.
+     */
+    private val searchField = object : SearchTextField(HISTORY_KEY) {
+        override fun addCurrentTextToHistory() {
+            if (settings.rememberSearchHistory) super.addCurrentTextToHistory()
+        }
+    }.apply {
         textEditor.emptyText.text = EgovBundle.message("search.placeholder")
     }
 
@@ -84,11 +96,17 @@ class EgovSearchPanel(private val project: Project) : BorderLayoutPanel(), com.i
 
     private val alarm = Alarm(Alarm.ThreadToUse.SWING_THREAD, this)
 
+    /** Separate from [alarm] so a transient status message never cancels a pending search. */
+    private val flashAlarm = Alarm(Alarm.ThreadToUse.SWING_THREAD, this)
+
     /** Guards against a slow earlier search overwriting a newer one. */
     private val generation = AtomicLong()
 
     private var typeFilter: EntryType? = null
     private var favoritesOnly = false
+
+    /** Written by the search thread, read by the EDT when it renders the status line. */
+    @Volatile
     private var totalCount = 0
 
     init {
@@ -289,6 +307,19 @@ class EgovSearchPanel(private val project: Project) : BorderLayoutPanel(), com.i
         status.clear()
 
         when {
+            // Before the generic "not ready" branch: a failed build is not a slow one, and the message
+            // that used to cover both told the user to wait for something that was never coming.
+            service.status() == IndexStatus.FAILED -> {
+                status.appendText(EgovBundle.message("search.empty.failed"))
+                status.appendSecondaryText(
+                    EgovBundle.message("search.empty.action.retry"),
+                    SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES,
+                ) {
+                    service.retryBuild()
+                    scheduleSearch(immediately = true)
+                }
+            }
+
             service.status() != IndexStatus.READY ->
                 status.appendText(EgovBundle.message("search.empty.building"))
 
@@ -326,9 +357,13 @@ class EgovSearchPanel(private val project: Project) : BorderLayoutPanel(), com.i
 
     private fun updateStatus(resultCount: Int) {
         val text = when {
+            service.status() == IndexStatus.FAILED -> EgovBundle.message("search.status.failed")
             service.status() != IndexStatus.READY -> EgovBundle.message("search.status.building")
             searchField.text.isBlank() -> EgovBundle.message("search.status.ready", totalCount)
-            else -> EgovBundle.message("search.status.results", resultCount, totalCount)
+            // The count used to read "500 of 7,200" once the limit was hit, which says the dictionary has
+            // 7,200 entries -- true but not the question -- while hiding that the list was truncated.
+            resultCount >= RESULT_LIMIT -> EgovBundle.message("search.status.truncated", RESULT_LIMIT)
+            else -> EgovBundle.message("search.status.results", resultCount)
         }
         statusLabel.text = text
         // Always tooltipped: the tool window is narrow enough that this line is routinely elided, and
@@ -346,16 +381,35 @@ class EgovSearchPanel(private val project: Project) : BorderLayoutPanel(), com.i
         list.selectedValue?.entry?.let { copy(it, style) }
     }
 
+    /**
+     * Both of these used to end in a bare `?: return`, three times over, and report nothing on success
+     * either. Pressing Enter on one of the 106 domain rows -- which have no name to insert -- or with no
+     * file open did exactly nothing, with no way to tell a refusal from a bug. The bundle already carried
+     * a `{0} copied` string that no code referenced.
+     */
     private fun copy(entry: StdEntry, style: NameStyle) {
-        val text = NameSuggestions.textFor(entry, style) ?: return
+        val text = NameSuggestions.textFor(entry, style)
+        if (text == null) {
+            flash(EgovBundle.message("action.error.noIdentifier"))
+            return
+        }
         java.awt.Toolkit.getDefaultToolkit().systemClipboard
             .setContents(StringSelection(text), null)
         settings.noteUsed(entry.stableKey)
+        flash(EgovBundle.message("action.copied", text))
     }
 
     private fun insert(entry: StdEntry, style: NameStyle) {
-        val text = NameSuggestions.textFor(entry, style) ?: return
-        val editor = FileEditorManager.getInstance(project).selectedTextEditor ?: return
+        val text = NameSuggestions.textFor(entry, style)
+        if (text == null) {
+            flash(EgovBundle.message("action.error.noIdentifier"))
+            return
+        }
+        val editor = FileEditorManager.getInstance(project).selectedTextEditor
+        if (editor == null) {
+            flash(EgovBundle.message("action.error.noEditor"))
+            return
+        }
         WriteCommandAction.runWriteCommandAction(project) {
             val offset = editor.caretModel.offset
             editor.document.insertString(offset, text)
@@ -363,6 +417,38 @@ class EgovSearchPanel(private val project: Project) : BorderLayoutPanel(), com.i
         }
         settings.noteUsed(entry.stableKey)
         editor.contentComponent.requestFocusInWindow()
+    }
+
+    /**
+     * Shows [message] on the status line, then restores the usual counts.
+     *
+     * The status line is already the panel's one persistent piece of prose, so a transient message there
+     * needs no new furniture and cannot be missed the way a balloon in the corner can.
+     */
+    private fun flash(message: String) {
+        statusLabel.text = message
+        statusLabel.toolTipText = message
+        flashAlarm.cancelAllRequests()
+        flashAlarm.addRequest({
+            if (!Disposer.isDisposed(this)) updateStatus(model.size)
+        }, FLASH_MS)
+    }
+
+    /**
+     * Brings the panel to the front with [query] already entered.
+     *
+     * Backs the editor action: the common move is reading an unfamiliar identifier in code and wanting to
+     * know what it stands for, and retyping it into the tool window was the only way to ask.
+     */
+    fun searchFor(query: String?) {
+        if (!query.isNullOrBlank()) {
+            searchField.text = query
+            scheduleSearch(immediately = true)
+        }
+        searchField.selectText()
+        // The text editor, not the SearchTextField wrapper: the wrapper is a panel, and focusing it
+        // leaves the caret nowhere, so the prefilled query cannot be edited without a click.
+        searchField.textEditor.requestFocusInWindow()
     }
 
     override fun dispose() = Unit
@@ -432,13 +518,18 @@ class EgovSearchPanel(private val project: Project) : BorderLayoutPanel(), com.i
         override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
     }
 
-    private companion object {
-        private const val HISTORY_KEY = "egovconstant.search.history"
+    companion object {
+        /** Also read by the settings page, which clears the stored history when recording is turned off. */
+        const val HISTORY_KEY = "egovconstant.search.history"
+
         private const val DETAIL_PROPORTION_KEY = "egovconstant.detail.proportion"
         private const val TOOLBAR_PLACE = "EgovConstantSearchFilters"
 
         /** Long enough to skip intermediate keystrokes, short enough to feel immediate. */
         private const val DEBOUNCE_MS = 180
+
+        /** How long a copy/insert message stays before the counts come back. */
+        private const val FLASH_MS = 2500
 
         /**
          * Upper bound on displayed results.

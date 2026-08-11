@@ -21,8 +21,14 @@ sealed interface JsonValue {
     data class Obj(val fields: Map<String, JsonValue>) : JsonValue
 }
 
-/** Thrown for malformed input. [offset] is a 0-based index into the parsed text. */
-class JsonParseException(message: String, val offset: Int) : Exception(message)
+/**
+ * Thrown for malformed input. [offset] is a 0-based index into the parsed text.
+ *
+ * Open so a caller can distinguish a specific failure it has better words for -- see
+ * [com.github.yohanki.egovconstant.data.NotAnArrayException] -- while every handler that only cares
+ * that parsing failed keeps catching this one type.
+ */
+open class JsonParseException(message: String, val offset: Int) : Exception(message)
 
 fun JsonValue.asArrayOrNull(): JsonValue.Arr? = this as? JsonValue.Arr
 
@@ -58,6 +64,8 @@ fun JsonValue.Obj.long(name: String): Long? = (fields[name] as? JsonValue.Num)?.
 /** Renders whole doubles without a trailing `.0`, so the dataset's `10.0` reads back as `10`. */
 private fun formatNumber(value: Double): String =
     if (value == value.toLong().toDouble()) value.toLong().toString() else value.toString()
+
+private fun isHexDigit(c: Char): Boolean = c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F'
 
 object JsonReader {
 
@@ -199,8 +207,11 @@ object JsonReader {
                             'u' -> {
                                 if (i + 4 >= text.length) fail("Truncated \\u escape")
                                 val hex = text.substring(i + 1, i + 5)
-                                val code = hex.toIntOrNull(16) ?: fail("Invalid \\u escape '$hex'")
-                                sb.append(code.toChar())
+                                // Checked digit by digit rather than with `toIntOrNull(16)`, which also
+                                // accepts a leading sign: `\u+41` parsed as 65 and silently produced a
+                                // character the document did not contain. JSON allows four hex digits.
+                                if (!hex.all(::isHexDigit)) fail("Invalid \\u escape '$hex'")
+                                sb.append(hex.toInt(16).toChar())
                                 i += 4
                             }
                             else -> fail("Invalid escape '\\$esc'")

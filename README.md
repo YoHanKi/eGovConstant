@@ -23,7 +23,10 @@ standard identifier. No setup required.
   insertable on its own.
 - **Rename to a standard name.** <kbd>Alt</kbd>+<kbd>Enter</kbd> on an existing name runs a real rename
   refactoring, so every usage is updated.
-- **Your own dictionary.** Import entries as JSON. They merge with the bundled data, or replace it entirely.
+- **Compliance inspection.** Finds names that spell a standard word out — `userName` where the standard
+  says `userNm` — and offers the rename. Off by default.
+- **Your own dictionary.** Import entries as JSON, pasted or from a file. They merge with the bundled
+  data, or replace it entirely.
 - **Works beyond Java.** Java, Kotlin, SQL, JavaScript and TypeScript. Installs into IntelliJ IDEA,
   WebStorm, DataGrip, PyCharm and the rest.
 - **Usable by AI agents.** A read-only lookup endpoint and an MCP server let a coding agent consult the
@@ -38,8 +41,10 @@ standard identifier. No setup required.
 - **4종 표기 상시 제공.** `camelCase`, `PascalCase`, `snake_case`, `CONSTANT_CASE` 를 각각 복사·삽입.
 - **표준 변수명으로 변경.** 기존 이름 위에서 <kbd>Alt</kbd>+<kbd>Enter</kbd>. 실제 이름 변경
   리팩터링이므로 사용처까지 함께 수정됩니다.
-- **사용자 사전.** JSON 으로 항목을 가져올 수 있습니다. 기본 사전과 병합하거나, 가져온 항목만 쓸 수도
-  있습니다.
+- **표준 표기 검사.** 영문약어 대신 영문명을 그대로 쓴 이름(`userName` → `userNm`)을 찾아 변경을
+  제안합니다. 기본값은 꺼짐입니다.
+- **사용자 사전.** JSON 을 붙여넣거나 파일에서 항목을 가져올 수 있습니다. 기본 사전과 병합하거나,
+  가져온 항목만 쓸 수도 있습니다.
 - **Java 외 언어 지원.** Java, Kotlin, SQL, JavaScript, TypeScript. IntelliJ IDEA, WebStorm, DataGrip,
   PyCharm 등에 설치됩니다.
 - **AI 에이전트 연동.** 읽기 전용 조회 엔드포인트와 MCP 서버를 제공하므로, 에이전트가 변수명을 지어내지
@@ -115,12 +120,41 @@ Place the caret on a declared name and press <kbd>Alt</kbd>+<kbd>Enter</kbd> →
 
 선언된 이름 위에 커서를 두고 <kbd>Alt</kbd>+<kbd>Enter</kbd> → **표준 변수명으로 변경**.
 
+### Compliance inspection / 표준 표기 검사
+
+The standard names a concept with each word's **abbreviation** — 명 is `NM`, 코드 is `CD` — so
+`userName` is the right concept spelled the way the standard says not to. The inspection **Name spelled
+out instead of using the standard abbreviation** finds those and offers a rename to `userNm`.
+
+It is **off by default**: the standard was written for database columns, and applied to ordinary
+application code it would want to rename `userService` to `userSrvc`. Turn it on in
+<kbd>Settings</kbd> → <kbd>Editor</kbd> → <kbd>Inspections</kbd> → <kbd>eGovConstant</kbd>, ideally
+scoped to the packages holding your DTOs, VOs and entities, or to SQL files.
+
+표준용어는 표준단어의 **영문약어**를 조합해 만듭니다(명 → `NM`, 코드 → `CD`). 따라서 `userName` 은
+개념은 맞지만 표기가 틀린 이름이며, **영문약어 대신 영문명을 그대로 쓴 이름** 검사가 이를 찾아
+`userNm` 으로 변경해 줍니다. 기본값은 꺼짐이며, <kbd>Settings</kbd> → <kbd>Editor</kbd> →
+<kbd>Inspections</kbd> 에서 켤 수 있습니다. DTO·VO·엔티티 패키지나 SQL 파일로 범위를 좁혀 쓰는 것을
+권장합니다.
+
+It only reports when every part of the name resolves, skips a variable named after its own type
+(`UserService userService`), and skips single-word names.
+
+이름의 모든 구성 요소가 표준 사전에서 해석될 때만 보고하며, 타입 이름을 그대로 쓴 변수
+(`UserService userService`)와 단어 하나짜리 이름은 건너뜁니다.
+
 ### Importing your own dictionary / 사전 가져오기
 
 Use the **Import** tab in the tool window, or
 <kbd>Settings</kbd> → <kbd>Tools</kbd> → <kbd>eGovConstant</kbd> → <kbd>Import...</kbd>.
 
-Paste a JSON array. `koName` is the only required field:
+Paste a JSON array, or click **Import a file...** and pick one — the counterpart to **Export...**, which
+is how a colleague's shared dictionary arrives.
+
+JSON 배열을 붙여넣거나, **파일에서 가져오기...** 로 파일을 선택하세요. **내보내기...** 로 만든 파일을
+그대로 가져올 수 있습니다.
+
+`koName` is the only required field:
 
 ```json
 [

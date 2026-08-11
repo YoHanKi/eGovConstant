@@ -97,6 +97,12 @@ class DictionaryIndex(entries: List<StdEntry>) {
     /** Direct lookup for features that address entries by identity, such as favorites and recents. */
     private val byStableKey: Map<String, StdEntry>
 
+    /** Subtokens of standard abbreviations, and nothing else. See [isStandardAbbreviation]. */
+    private val abbreviationTokens: Set<String>
+
+    /** Ordinary English word to the standard abbreviation for it. See [standardAbbreviationFor]. */
+    private val preferredAbbreviation: Map<String, String>
+
     /** ln(N), used to normalize IDF into 0..1. */
     private val logCorpus: Double
 
@@ -147,7 +153,62 @@ class DictionaryIndex(entries: List<StdEntry>) {
         tokenPostings = tokens.mapValues { (_, ids) -> ids.distinct().toIntArray() }
         bigramPostings = bigrams.mapValues { (_, ids) -> ids.distinct().toIntArray() }
         byStableKey = docs.associateBy({ it.entry.stableKey }, { it.entry })
+
+        abbreviationTokens = buildAbbreviationTokens()
+        preferredAbbreviation = buildPreferredAbbreviations()
     }
+
+    private fun buildAbbreviationTokens(): Set<String> {
+        val out = HashSet<String>(docs.size)
+        for (doc in docs) out += doc.abbrTokens
+        return out
+    }
+
+    /**
+     * Maps an ordinary English word to the standard abbreviation that replaces it.
+     *
+     * The standard composes a term out of standard *words*, and it is the word's English abbreviation
+     * that becomes the column -- and, in eGovFrame code, the field -- name. So `USER_NAME` is not a
+     * standard name even though both halves are English: the standard word 명 abbreviates to `NM`.
+     * The dataset carries both spellings on every `WORD` row, and nothing read them together until now.
+     *
+     * Three exclusions keep this from making claims it cannot support:
+     *
+     *  - only `WORD` rows, which are the vocabulary; a `TERM` never carries an English name at all;
+     *  - only one-token spellings on both sides. `일자` is `YMD` with the English name "YEAR Month Day",
+     *    which is not a word anyone types into an identifier, and pretending otherwise would rewrite
+     *    names that were never wrong;
+     *  - only words that are not themselves standard abbreviations, and only where the answer is
+     *    unambiguous. `유형` abbreviates to `TYPE`, so `type` is already standard and must not be
+     *    "corrected"; where two standard words share an English name, there is no single right answer.
+     */
+    private fun buildPreferredAbbreviations(): Map<String, String> {
+        val candidates = HashMap<String, MutableSet<String>>(docs.size / 4)
+        for (doc in docs) {
+            if (doc.entry.type != EntryType.WORD) continue
+            val word = doc.enTokens.singleOrNull() ?: continue
+            val abbreviation = doc.abbrTokens.singleOrNull() ?: continue
+            if (word == abbreviation || word in abbreviationTokens) continue
+            candidates.getOrPut(word) { HashSet(2) } += abbreviation
+        }
+        val out = HashMap<String, String>(candidates.size)
+        for ((word, abbreviations) in candidates) {
+            abbreviations.singleOrNull()?.let { out[word] = it }
+        }
+        return out
+    }
+
+    /**
+     * True when [token] is a subtoken of some standard *abbreviation*.
+     *
+     * Distinct from [isKnownWord], which also accepts English names and is what the spell checker
+     * wants: `name` is a word the dictionary knows, and underlining it as a typo would be absurd, but
+     * it is not standard spelling for anything.
+     */
+    fun isStandardAbbreviation(token: String): Boolean = token.lowercase() in abbreviationTokens
+
+    /** The standard abbreviation replacing an ordinary English word -- `name` to `nm` -- if there is one. */
+    fun standardAbbreviationFor(word: String): String? = preferredAbbreviation[word.lowercase()]
 
     fun findByStableKey(key: String): StdEntry? = byStableKey[key]
 
@@ -630,14 +691,22 @@ class DictionaryIndex(entries: List<StdEntry>) {
          */
         private const val MIN_SPELLCHECK_WORD = 2
 
+        /**
+         * A character [normalize] drops.
+         *
+         * Public so the result renderer can highlight the matched span the same way the index matched
+         * it, rather than re-deciding what counts as a separator and disagreeing.
+         */
+        fun isSeparator(c: Char): Boolean = when (c) {
+            ' ', '_', '-', '.', '/' -> true
+            else -> false
+        }
+
         /** Lowercases and drops separators so `USER_ID`, `user id` and `userid` unify. */
         fun normalize(s: String): String {
             val sb = StringBuilder(s.length)
             for (c in s) {
-                when (c) {
-                    ' ', '_', '-', '.', '/' -> {}
-                    else -> sb.append(c.lowercaseChar())
-                }
+                if (!isSeparator(c)) sb.append(c.lowercaseChar())
             }
             return sb.toString()
         }

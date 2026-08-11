@@ -27,7 +27,14 @@ const PORT = Number(process.env.EGOVCONSTANT_PORT ?? 63342);
 const BASE = `/api/egovconstant`;
 const SERVER_NAME = 'egovconstant';
 const SERVER_VERSION = '2.0.0';
-const DEFAULT_PROTOCOL = '2024-11-05';
+/**
+ * Protocol versions this server actually implements, newest first.
+ *
+ * Echoing back whatever the client asked for -- which is what happened before -- claims support for
+ * versions that do not exist yet, and the client then holds the server to them.
+ */
+const SUPPORTED_PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
+const DEFAULT_PROTOCOL = SUPPORTED_PROTOCOLS[SUPPORTED_PROTOCOLS.length - 1];
 const REQUEST_TIMEOUT_MS = 10_000;
 
 /** Calls the plugin's REST endpoint. Deliberately sends no Origin header, which is what it allows. */
@@ -45,6 +52,18 @@ function callPlugin(path, params = {}) {
         res.setEncoding('utf8');
         res.on('data', (chunk) => (body += chunk));
         res.on('end', () => {
+          if (res.statusCode === 429) {
+            // Named rather than passed through: the platform's 429 body is an HTML page, and an agent
+            // that cannot tell a rate limit from a crash retries immediately and stays limited.
+            reject(
+              new Error(
+                'RATE_LIMITED: the IDE endpoint accepts a limited number of requests per minute. ' +
+                  'Wait about a minute before trying again, and prefer one search per concept ' +
+                  'over repeated lookups of the same one.',
+              ),
+            );
+            return;
+          }
           if (res.statusCode !== 200) {
             reject(new Error(`The IDE returned HTTP ${res.statusCode}: ${body.slice(0, 200)}`));
             return;
@@ -105,7 +124,9 @@ const TOOLS = [
           type: 'integer',
           minimum: 1,
           maximum: 200,
-          description: 'Maximum results (default 20).',
+          description:
+            'Maximum results. Defaults to 5, which is enough to choose from; raise it only when the ' +
+            'first few are all wrong.',
         },
       },
       required: ['query'],
@@ -114,13 +135,20 @@ const TOOLS = [
   {
     name: 'egov_convert',
     description:
-      'Convert a standard abbreviation such as USER_ID into camelCase, PascalCase, snake_case and ' +
-      'CONSTANT_CASE, following the same rules the plugin applies. Use this when you already know the ' +
-      'abbreviation and only need the spelling for a particular language.',
+      'Check whether a name you already have is standard, and convert it into camelCase, PascalCase, ' +
+      'snake_case and CONSTANT_CASE. The response carries `standard`. When it is false, read on: ' +
+      '`standardSpelling` holds the corrected name in all four spellings and `spelledOutWords` says ' +
+      'which words were written out instead of abbreviated (userName -> userNm, because the standard ' +
+      'word 명 is NM); `unknownTokens` lists parts that are not standard vocabulary at all, in which ' +
+      'case there is no correction and you should search the Korean concept with egov_search instead. ' +
+      'Use this to validate a name you have; use egov_search when you have a concept and need a name.',
     inputSchema: {
       type: 'object',
       properties: {
-        abbreviation: { type: 'string', description: 'For example USER_ID or REG_YMD.' },
+        abbreviation: {
+          type: 'string',
+          description: 'Any identifier or abbreviation: USER_ID, REG_YMD, userName.',
+        },
       },
       required: ['abbreviation'],
     },
@@ -128,11 +156,15 @@ const TOOLS = [
   {
     name: 'egov_status',
     description:
-      'Report how many dictionary entries are loaded, including any the user imported. Useful to check ' +
-      'the connection before relying on the other tools.',
+      'Report how many dictionary entries are loaded, including any the user imported, and the plugin ' +
+      'version. For diagnosing an unexpectedly empty search result -- the other tools report their own ' +
+      'connection problems, so there is no need to call this first.',
     inputSchema: { type: 'object', properties: {} },
   },
 ];
+
+/** Results per search when the caller does not say. The endpoint's own default is higher. */
+const DEFAULT_SEARCH_LIMIT = 5;
 
 async function runTool(name, args) {
   switch (name) {
@@ -141,7 +173,11 @@ async function runTool(name, args) {
       if (typeof query !== 'string' || query.trim() === '') {
         throw new Error('`query` is required.');
       }
-      return callPlugin('search', { q: query, type: args?.type, limit: args?.limit });
+      return callPlugin('search', {
+        q: query,
+        type: args?.type,
+        limit: args?.limit ?? DEFAULT_SEARCH_LIMIT,
+      });
     }
     case 'egov_convert': {
       const abbr = args?.abbreviation;
@@ -178,7 +214,9 @@ async function handle(message) {
   switch (method) {
     case 'initialize':
       respond(id, {
-        protocolVersion: params?.protocolVersion ?? DEFAULT_PROTOCOL,
+        protocolVersion: SUPPORTED_PROTOCOLS.includes(params?.protocolVersion)
+          ? params.protocolVersion
+          : DEFAULT_PROTOCOL,
         capabilities: { tools: {} },
         serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
       });
@@ -200,8 +238,20 @@ async function handle(message) {
       const toolName = params?.name;
       try {
         const result = await runTool(toolName, params?.arguments ?? {});
+        // The endpoint marks its own failures rather than signalling them with a status code, so that
+        // callers get JSON either way. Surfacing that as a tool error keeps the agent from reading a
+        // rejection as a result.
+        if (result && result.ok === false) {
+          respond(id, {
+            content: [{ type: 'text', text: JSON.stringify(result.error ?? result) }],
+            isError: true,
+          });
+          return;
+        }
+        // Not pretty-printed. Indentation added roughly 44% to a response that is already mostly Korean
+        // text, and every byte of it lands in the agent's context for no gain -- nothing reads this by eye.
         respond(id, {
-          content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+          content: [{ type: 'text', text: JSON.stringify(result) }],
         });
       } catch (err) {
         // Reported as a tool-level error so the agent can read the message and adjust, rather than as a

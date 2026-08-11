@@ -4,8 +4,6 @@ import com.github.yohanki.egovconstant.EgovBundle
 import com.github.yohanki.egovconstant.data.StdEntry
 import com.github.yohanki.egovconstant.naming.NameStyle
 import com.github.yohanki.egovconstant.naming.NameSuggestions
-import com.intellij.openapi.editor.colors.EditorColorsManager
-import com.intellij.openapi.editor.colors.EditorFontType
 import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.openapi.ui.DialogPanel
 import com.intellij.ui.dsl.builder.panel
@@ -53,7 +51,7 @@ object EgovEntryDetail {
                             label(variants.forStyle(style))
                                 .resizableColumn()
                                 .align(AlignX.LEFT)
-                                .applyToComponent { font = editorFont() }
+                                .applyToComponent { font = EgovFonts.code() }
                             button(EgovBundle.message("action.copy")) { onCopy(style) }
                             button(EgovBundle.message("action.insert")) { onInsert(style) }
                         }
@@ -95,8 +93,4 @@ object EgovEntryDetail {
             border = JBUI.Borders.empty(EgovSpacing.SMALL)
         }
     }
-
-    /** Identifiers are rendered in the editor font so they read as code, not as UI text. */
-    private fun editorFont() =
-        EditorColorsManager.getInstance().globalScheme.getFont(EditorFontType.PLAIN)
 }

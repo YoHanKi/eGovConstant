@@ -1,0 +1,38 @@
+<html>
+<body>
+Reports a declaration whose name spells out an English word that the Korean public-sector standard
+defines an abbreviation for &mdash; <code>userName</code> where the standard word 명 is <code>NM</code>,
+so the standard spelling is <code>userNm</code>.
+<p>
+    표준용어는 표준단어의 조합이며, 이름으로 쓰이는 것은 각 단어의 <b>영문약어</b>입니다.
+    영문명을 그대로 쓴 이름(<code>userName</code>)을 찾아 표준 표기(<code>userNm</code>)를 제안합니다.
+</p>
+<!-- tooltip end -->
+<p>
+    The inspection is deliberately narrow, because the standard was written for database columns and
+    most code is not data:
+</p>
+<ul>
+    <li>It reports only when <em>every</em> part of the name resolves &mdash; each is already a standard
+        abbreviation, or a standard word with exactly one abbreviation. A single unrecognized part
+        (<code>http</code>, <code>dto</code>, <code>mapper</code>) and the name is left alone.
+    </li>
+    <li>A declaration named after its own type (<code>UserService userService</code>) is skipped: it
+        holds a reference, not a data value.
+    </li>
+    <li>A one-word name (<code>name</code>, <code>code</code>) is skipped, since it is no evidence that a
+        standard term was being composed.
+    </li>
+</ul>
+<p>
+    It is off by default. When you turn it on, consider scoping it to the packages that hold your DTOs,
+    VOs and entities, or to SQL files &mdash; that is where column naming actually applies.
+</p>
+<p>
+    <em>
+        기본값은 꺼짐입니다. 켤 때는 DTO·VO·엔티티 패키지나 SQL 파일로 범위를 좁히는 것을 권장합니다.
+    </em>
+</p>
+<p>The quick fix applies a real rename refactoring, so every usage is updated.</p>
+</body>
+</html>

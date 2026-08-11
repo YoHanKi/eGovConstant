@@ -1,9 +1,11 @@
 package com.github.yohanki.egovconstant.lang
 
 import com.intellij.psi.PsiElement
+import org.jetbrains.kotlin.psi.KtCallableDeclaration
 import org.jetbrains.kotlin.psi.KtDestructuringDeclarationEntry
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtUserType
 
 /**
  * Kotlin support: properties, parameters and destructuring entries.
@@ -23,5 +25,23 @@ class KotlinEgovLanguageSupport : EgovLanguageSupport {
             else -> return false
         }
         return nameIdentifier == null || nameIdentifier == element
+    }
+
+    /**
+     * `val userService: UserService`, read from the written type only.
+     *
+     * An inferred type is not resolved here: that is a compiler call from a highlighting pass, and the
+     * answer is only used to *suppress* a suggestion, so not knowing costs a false positive rather than
+     * a wrong rename.
+     */
+    override fun isNamedAfterItsType(element: PsiElement): Boolean {
+        val declaration = element.parent as? KtCallableDeclaration ?: return false
+        val name = declaration.name ?: return false
+        val typeName = declaration.typeReference
+            ?.typeElement
+            ?.let { it as? KtUserType }
+            ?.referencedName
+            ?: return false
+        return name.equals(typeName, ignoreCase = true)
     }
 }
